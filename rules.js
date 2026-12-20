@@ -473,7 +473,7 @@
   const QUALITY = {
   // Each check: pass / watch / flag thresholds and the reason shown to users.
   cash_conversion:   { pass: 0.70, flag: 0.50, why: "Operating cash flow should cover most of EBITDA. Persistent low conversion can mean aggressive revenue recognition or working-capital build-up." },
-  profit_backed:     { pass: 1.00, flag: 0.80, why: "Over several years, operating cash flow should at least match reported profit." },
+  profit_backed:     { pass: 1.00, flag: 0.80, why: "Over several years, operating cash flow after lease payments should at least match reported profit (Ind AS 116 moves lease payments out of operating cash flow, so they are deducted back)." },
   accruals:          { pass: 0.05, flag: 0.10, why: "High accruals (profit not yet received in cash, relative to assets) are linked to lower earnings quality (Sloan accrual anomaly)." },
   receivable_days:   { pass: 5, flag: 15, why: "A rise in receivable days means customers are paying more slowly, or sales are being booked earlier." },
   receivables_vs_sales: { pass: 5, flag: 10, why: "Receivables growing much faster than revenue is a classic early warning sign." },
@@ -486,19 +486,43 @@
   exceptional_frequency: { watch: 2, why: "Exceptional items that keep appearing are often part of normal business costs." }
 };
 
-  const VALUATION = {
-  // Placeholders, not market data. Users set their own in the Valuation tab.
-  wacc: 0.12,
-  terminal_growth: 0.05,
-  horizon_years: 5,
-  scenarios: {
-    bear: { growth: -0.03, margin: -0.015, wacc: 0.01 },
-    base: { growth: 0, margin: 0, wacc: 0 },
-    bull: { growth: 0.03, margin: 0.015, wacc: -0.01 }
-  }
-};
+  // Market reference inputs. Status says what each value is: never live data.
+  // Reference values are approximate levels for 2025-26 that the user should replace with
+  // today's figure before relying on the valuation.
+  const MARKET = {
+    as_of: "mid-2026",
+    note: "Reference values as of mid-2026. Check today's figures before relying on the result.",
+    rf:            { value: 0.065, label: "Risk-free rate (India 10-year G-sec)", status: "Reference", source: "RBI / FBIL daily yields", url: "https://www.rbi.org.in/" },
+    erp:           { value: 0.055, label: "Equity risk premium over the G-sec (India)", status: "Reference", source: "Damodaran total India ERP minus India's sovereign default spread", url: "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/ctryprem.html" },
+    beta:          { value: 1.00,  label: "Equity beta (levered)", status: "Neutral default", source: "Replace with a peer bottom-up beta", url: "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/Betas.html" },
+    credit_spread: { value: 0.015, label: "Credit spread over risk-free", status: "Reference", source: "AA-rated corporate spread, CRISIL/ICRA", url: "https://www.crisil.com/" },
+    tax:           { value: 0.2517, label: "Marginal tax rate", status: "Statutory", source: "Income Tax Act s.115BAA: 22% + 10% surcharge + 4% cess", url: "https://incometaxindia.gov.in/" },
+    debt_weight:   { value: 0.10, label: "Debt weight D/(D+E)", status: "Default", source: "Uses market weights once a share price is entered", url: "" },
+    nominal_gdp:   { value: 0.10, label: "Long-run nominal GDP growth (ceiling for terminal growth)", status: "Reference", source: "IMF World Economic Outlook / MOSPI", url: "https://www.imf.org/en/Publications/WEO" },
+    why: "Cost of equity = G-sec yield + beta x equity risk premium (CAPM). The G-sec yield already carries India's sovereign default risk, so the premium used here excludes that spread: country risk is counted once. WACC uses market-value weights once a share price is entered."
+  };
 
-  const RULES = { METRICS, REQUIRED, POLICY, QUALITY, VALUATION };
+  // DCF design (Koller/McKinsey value-driver approach; CFA FCFF):
+  // years 1-5 at near-term growth, years 6-10 fade to terminal growth; margin moves to target by year 5;
+  // terminal value = NOPAT(n+1) x (1 - g/RONIC) / (WACC - g); mid-year discounting.
+  // Scenario rules derive defaults from the company's own history.
+  const VALUATION = {
+    horizon_years: 10,
+    fade_from_year: 5,
+    margin_years: 5,
+    mid_year: true,
+    // growth_shift: added to the base near-term growth (average of 3-year and full-period revenue CAGR)
+    // margin: which historical cash EBITDA margin the case moves to by year 5 (low = 5-year min, mid = 5-year average, high = 5-year max)
+    // ronic_spread: return on new capital above the case's WACC in the terminal period (0 = growth adds no value)
+    scenarios: {
+      worst: { label: "Worst", prob: 0.25, growth_shift: -0.04, margin: "low",  margin_shift: -0.01, capex_shift: 0.005, nwc_shift: 0.01, ronic_spread: 0.00, wacc_shift: 0.01, terminal_growth: 0.04 },
+      base:  { label: "Base",  prob: 0.50, growth_shift: 0,     margin: "mid",  margin_shift: 0,     capex_shift: 0,     nwc_shift: 0,    ronic_spread: 0.03, wacc_shift: 0,    terminal_growth: 0.05 },
+      best:  { label: "Best",  prob: 0.25, growth_shift: 0.04,  margin: "high", margin_shift: 0,     capex_shift: 0,     nwc_shift: 0,    ronic_spread: 0.06, wacc_shift: -0.005, terminal_growth: 0.055 }
+    },
+    why: "Worst: slower growth, compressed margins, more reinvestment and a higher discount rate; new investment earns only its cost of capital. Best: faster growth, margins back to their recent peak and returns well above the cost of capital."
+  };
+
+  const RULES = { METRICS, REQUIRED, POLICY, QUALITY, MARKET, VALUATION };
   root.ER_RULES = RULES;
   if (typeof module !== "undefined" && module.exports) module.exports = RULES;
 })(typeof window !== "undefined" ? window : globalThis);

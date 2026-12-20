@@ -631,11 +631,12 @@
     add("cash_conversion", "Cash conversion", grade(ccAvg, Q.cash_conversion.pass, Q.cash_conversion.flag, true),
       isNum(ccAvg) ? `${ccAvg.toFixed(2)}x` : "–", `Operating cash flow / EBITDA, average of ${last3[0]}–${y1}.`);
 
-    const cfo = Y.map((y) => g("cash_from_operations", y)).filter(isNum).reduce((a, b) => a + b, 0);
+    const zz = (k, y) => (P.rows[k] && isNum(P.rows[k][y]) ? P.rows[k][y] : 0);
+    const cfo = Y.map((y) => g("cash_from_operations", y) + zz("lease_principal_paid", y) + zz("lease_interest_paid", y)).filter(isNum).reduce((a, b) => a + b, 0);
     const pat = Y.map((y) => g("profit_after_tax", y)).filter(isNum).reduce((a, b) => a + b, 0);
     const pb = pat > 0 ? cfo / pat : NaN;
     add("profit_backed", "Profit backed by cash", grade(pb, Q.profit_backed.pass, Q.profit_backed.flag, true),
-      isNum(pb) ? `${pb.toFixed(2)}x` : "–", `Cumulative operating cash flow / cumulative profit, ${Y[0]}–${y1}.`);
+      isNum(pb) ? `${pb.toFixed(2)}x` : "–", `Cumulative operating cash flow after lease payments / cumulative profit, ${Y[0]}–${y1}.`);
 
     const yp = Y[Y.length - 2];
     const avgTA = yp ? (g("total_assets", y1) + g("total_assets", yp)) / 2 : NaN;
@@ -690,90 +691,190 @@
     return out;
   }
 
-  // ------------------------------------------------------------------ valuation (illustrative DCF)
-  /**
-   * Lease treatment: cash flows are taken AFTER lease payments (as if before Ind AS 116), so lease
-   * liabilities are NOT deducted again from enterprise value. Depreciation of owned assets is
-   * approximated as total D&A minus lease principal repaid (a proxy for right-of-use depreciation).
+  // ------------------------------------------------------------------ valuation
+  /*
+   * Framework (Koller/McKinsey value drivers, CFA FCFF, Damodaran inputs):
+   *  - Leases: cash flows are AFTER lease payments (a pre-Ind AS 116 view), so lease liabilities
+   *    are not deducted again in the equity bridge and are not in WACC debt.
+   *  - Years 1-5 grow at the near-term rate, years 6-10 fade linearly to terminal growth.
+   *  - Cash EBITDA margin (after lease payments) moves from today's level to a target by year 5.
+   *  - Terminal value = NOPAT(n+1) x (1 - g / RONIC) / (WACC - g): growth must be paid for.
+   *  - Mid-year convention: value x (1 + WACC)^0.5.
    */
-  function valuationDefaults(P, R, V = RULES.VALUATION) {
-    const Y = P.years, y1 = Y[Y.length - 1], last3 = Y.slice(-3);
-    const g = (k, y) => (P.rows[k] && isNum(P.rows[k][y]) ? P.rows[k][y] : NaN);
-    const z = (k, y) => (P.rows[k] && isNum(P.rows[k][y]) ? P.rows[k][y] : 0);
-    const mean = (a) => { const b = a.filter(isNum); return b.length ? b.reduce((s, x) => s + x, 0) / b.length : NaN; };
-    const rev = (y) => g("revenue_from_operations", y);
-    const b3 = Y[Math.max(0, Y.length - 4)], n3 = Y.length - 1 - Y.indexOf(b3);
-    let growth = n3 > 0 ? (rev(y1) / rev(b3)) ** (1 / n3) - 1 : NaN;
-    if (!isNum(growth)) growth = 0.08;
-    const opMargin = mean(last3.map((y) => (g("d_ebitda", y) + z("lease_principal_paid", y) + z("lease_interest_paid", y)) / rev(y)));
-    const depPct = mean(last3.map((y) => (g("depreciation_amortisation", y) + z("lease_principal_paid", y)) / rev(y)));
-    const capexPct = mean(last3.map((y) => -g("capex", y) / rev(y)));
-    const nwc = (z("trade_receivables", y1) + z("inventories", y1) - z("trade_payables_msme", y1) - z("trade_payables_others", y1)) / rev(y1);
-    const tax = Math.min(0.35, Math.max(0.15, mean(last3.map((y) => g("d_effective_tax_rate", y)))));
-    const eps = g("eps_basic_diluted", y1), pat = g("profit_after_tax", y1);
-    const shares = isNum(eps) && eps > 0 ? pat / eps : NaN; // crore shares (₹ crore / ₹ per share)
-    return {
-      baseYear: y1, baseRevenue: rev(y1), growth: round4(growth), opMargin: round4(opMargin), depPct: round4(depPct),
-      capexPct: round4(capexPct), nwcPct: round4(nwc), taxRate: round4(isNum(tax) ? tax : 0.25),
-      wacc: V.wacc, terminalGrowth: V.terminal_growth, years: V.horizon_years,
-      netCash: round4(g("d_cash_and_liquid_investments", y1) - g("d_borrowings", y1)), shares: round4(shares),
-      eps, ebitda: g("d_ebitda", y1), price: null,
+  const VCFG = () => RULES.VALUATION;
+  const mean = (a) => { const b = a.filter(isNum); return b.length ? b.reduce((x, y) => x + y, 0) / b.length : NaN; };
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const r4 = (v) => (isNum(v) ? Math.round(v * 10000) / 10000 : v);
+
+  /** Facts the valuation needs, from the primary-basis statements (latest year). */
+  function companyFacts(P) {
+    const Y = P.years, y1 = Y[Y.length - 1];
+    const g = (k, y = y1) => (P.rows[k] && isNum(P.rows[k][y]) ? P.rows[k][y] : NaN);
+    const z = (k, y = y1) => (P.rows[k] && isNum(P.rows[k][y]) ? P.rows[k][y] : 0);
+    const cashEbitda = (y) => g("d_ebitda", y) + z("lease_principal_paid", y) + z("lease_interest_paid", y);
+    const rev = g("revenue_from_operations"), eps = g("eps_basic_diluted"), pat = g("profit_after_tax");
+    const shares = isNum(eps) && eps > 0 ? pat / eps : NaN; // crore shares
+    const f = {
+      year: y1, rev, ebitda: g("d_ebitda"), cashEbitda: cashEbitda(y1), pat, eps, shares,
+      equity: g("d_total_equity"), borrowings: z("d_borrowings"), leases: z("d_lease_liabilities"),
+      cashLiquid: z("d_cash_and_liquid_investments"), nci: z("non_controlling_interest"),
+      dividends: -z("dividends_paid"), fcfAfterLeases: g("d_fcf_post_lease"),
     };
+    f.netCash = f.cashLiquid - f.borrowings;
+    f.m0 = f.cashEbitda / rev;
+    const hist = Y.map((y) => ({ y, rev: g("revenue_from_operations", y), m: cashEbitda(y) / g("revenue_from_operations", y),
+      dep: (g("depreciation_amortisation", y) + z("lease_principal_paid", y)) / g("revenue_from_operations", y),
+      capex: -g("capex", y) / g("revenue_from_operations", y) }));
+    const cagr = (n) => { const i = Y.length - 1 - n; return i >= 0 && hist[i].rev > 0 ? (rev / hist[i].rev) ** (1 / n) - 1 : NaN; };
+    f.cagrAll = cagr(Y.length - 1);
+    f.cagr3 = cagr(Math.min(3, Y.length - 1));
+    const last5 = hist.slice(-5), last3 = hist.slice(-3);
+    f.marginHist = hist.map((h) => [h.y, h.m]);
+    f.mMid = mean(last5.map((h) => h.m)); f.mLow = Math.min(...last5.map((h) => h.m).filter(isNum)); f.mHigh = Math.max(...last5.map((h) => h.m).filter(isNum));
+    f.dep = mean(last3.map((h) => h.dep)); f.capex = mean(last3.map((h) => h.capex));
+    f.nwc = (z("trade_receivables") + z("inventories") - z("trade_payables_msme") - z("trade_payables_others")) / rev;
+    return f;
   }
 
-  const round4 = (v) => (isNum(v) ? Math.round(v * 10000) / 10000 : v);
+  /** CAPM cost of equity and WACC. Market-value debt weight once a share price is known. */
+  function costOfCapital(mk, f) {
+    const ke = mk.rf + mk.beta * mk.erp, kd = mk.rf + mk.credit_spread, kdAT = kd * (1 - mk.tax);
+    let wD = mk.debt_weight, weights = "target";
+    if (isNum(mk.price) && mk.price > 0 && isNum(f.shares)) {
+      const E = mk.price * f.shares, D = Math.max(0, f.borrowings);
+      wD = D / (D + E); weights = "market";
+    }
+    return { ke, kd, kdAT, wD, wE: 1 - wD, wacc: (1 - wD) * ke + wD * kdAT, weights };
+  }
 
-  function dcf(a) {
-    const out = { ok: true, errors: [], years: [], rows: [] };
-    if (!(a.wacc > a.terminalGrowth)) { out.ok = false; out.errors.push("Discount rate must be above terminal growth."); return out; }
-    let rev = a.baseRevenue, prevRev = a.baseRevenue, sumPV = 0, last = null;
-    const fy0 = +String(a.baseYear).slice(2);
-    for (let t = 1; t <= a.years; t++) {
-      rev = prevRev * (1 + a.growth);
-      const op = rev * a.opMargin, dep = rev * a.depPct, ebit = op - dep, tax = Math.max(0, ebit) * a.taxRate;
-      const capex = rev * a.capexPct, dnwc = (rev - prevRev) * a.nwcPct;
-      const fcff = ebit - tax + dep - capex - dnwc, df = 1 / (1 + a.wacc) ** t, pv = fcff * df;
+  /** Default inputs: market references from rules.js, scenarios from the company's own history. */
+  function valuationSetup(P, R, opts = {}) {
+    const f = companyFacts(P), M = opts.market || RULES.MARKET, V = opts.valuation || VCFG();
+    const market = { price: null, price_date: "", low52: null, high52: null, entity: "corporate" };
+    for (const k of ["rf", "erp", "beta", "credit_spread", "tax", "debt_weight", "nominal_gdp"]) market[k] = M[k].value;
+    const cc = costOfCapital(market, f);
+    const gMid = mean([f.cagr3, f.cagrAll]);
+    const scen = {};
+    for (const [k, d] of Object.entries(V.scenarios)) {
+      const mT = d.margin === "low" ? f.mLow + d.margin_shift : d.margin === "high" ? f.mHigh + d.margin_shift : f.mMid + d.margin_shift;
+      const wacc = cc.wacc + d.wacc_shift;
+      const gT = Math.min(d.terminal_growth, market.nominal_gdp, wacc - 0.02);
+      scen[k] = {
+        label: d.label, prob: d.prob, g1: r4(clamp(gMid + d.growth_shift, 0, 0.25)), gT: r4(gT), mT: r4(mT),
+        dep: r4(f.dep), capex: r4(f.capex + d.capex_shift), nwc: r4(f.nwc + d.nwc_shift),
+        ronicSpread: d.ronic_spread, waccShift: d.wacc_shift,
+      };
+    }
+    return { facts: f, market, scen, peers: [], midYear: V.mid_year };
+  }
+
+  /** One scenario's 10-year DCF. s: {g1,gT,mT,dep,capex,nwc,ronic,wacc}; f: facts. */
+  function dcfRun(s, f, tax, midYear = true) {
+    const V = VCFG(), N = V.horizon_years, F = V.fade_from_year, Mn = V.margin_years;
+    const out = { ok: true, errors: [], warnings: [], rows: [] };
+    if (!(s.wacc > s.gT)) out.errors.push("Discount rate must be above terminal growth.");
+    if (!(s.ronic > s.gT)) out.errors.push("Return on new capital must be above terminal growth.");
+    if (!isNum(f.shares) || f.shares <= 0) out.errors.push("Share count unavailable (needs EPS).");
+    if (out.errors.length) { out.ok = false; return out; }
+    let prev = f.rev, sumPV = 0, last = null;
+    const fy0 = +String(f.year).slice(2);
+    for (let t = 1; t <= N; t++) {
+      const g = t <= F ? s.g1 : s.g1 + ((s.gT - s.g1) * (t - F)) / (N - F);
+      const rev = prev * (1 + g), m = f.m0 + ((s.mT - f.m0) * Math.min(t, Mn)) / Mn;
+      const ebitda = rev * m, dep = rev * s.dep, ebit = ebitda - dep, tx = Math.max(0, ebit) * tax, nopat = ebit - tx;
+      const capex = rev * s.capex, dnwc = (rev - prev) * s.nwc, fcff = nopat + dep - capex - dnwc;
+      const df = 1 / (1 + s.wacc) ** t, pv = fcff * df;
       sumPV += pv;
-      last = { year: `FY${fy0 + t}`, rev, op, dep, ebit, tax, capex, dnwc, fcff, df, pv };
+      last = { t, year: `FY${fy0 + t}`, g, rev, m, ebitda, dep, ebit, tax: tx, nopat, capex, dnwc, fcff, df, pv };
       out.rows.push(last);
-      prevRev = rev;
+      prev = rev;
     }
-    const tvFcff = last.fcff * (1 + a.terminalGrowth);
-    const tv = tvFcff / (a.wacc - a.terminalGrowth), pvTV = tv * last.df;
-    const ev = sumPV + pvTV, equity = ev + a.netCash;
-    Object.assign(out, { sumPV, tv, pvTV, ev, equity, tvShare: pvTV / ev, perShare: isNum(a.shares) && a.shares > 0 ? equity / a.shares : NaN });
-    if (isNum(a.price) && a.price > 0 && isNum(out.perShare)) {
-      out.upside = out.perShare / a.price - 1;
-      out.marketCap = a.price * a.shares;
-      out.impliedPE = isNum(a.eps) && a.eps > 0 ? a.price / a.eps : NaN;
-      out.impliedEvEbitda = isNum(a.ebitda) && a.ebitda > 0 ? (out.marketCap - a.netCash) / a.ebitda : NaN;
-    }
+    const tv = (last.nopat * (1 + s.gT) * (1 - s.gT / s.ronic)) / (s.wacc - s.gT), pvTV = tv * last.df;
+    const adj = midYear ? (1 + s.wacc) ** 0.5 : 1;
+    const ev = (sumPV + pvTV) * adj, equity = ev + f.netCash - f.nci;
+    Object.assign(out, { sumPV, tv, pvTV, ev, equity, perShare: equity / f.shares, tvShare: pvTV / (sumPV + pvTV),
+      exitMultiple: tv / last.ebitda, adj });
+    if (out.tvShare > 0.85) out.warnings.push("Terminal value is over 85% of value.");
     return out;
   }
 
-  function scenario(a, name, V = RULES.VALUATION) {
-    const s = V.scenarios[name] || { growth: 0, margin: 0, wacc: 0 };
-    return { ...a, growth: a.growth + s.growth, opMargin: a.opMargin + s.margin, wacc: a.wacc + s.wacc };
-  }
+  const qtile = (arr, q) => { // Excel QUARTILE / PERCENTILE.INC (linear interpolation)
+    const a = arr.filter(isNum).sort((x, y) => x - y);
+    if (!a.length) return NaN;
+    const h = (a.length - 1) * q, lo = Math.floor(h);
+    return a[lo] + (h - lo) * ((a[lo + 1] ?? a[lo]) - a[lo]);
+  };
 
-  /** Revenue growth that makes the DCF value equal to the given share price (bisection). */
-  function impliedGrowth(a, price) {
-    if (!(isNum(price) && price > 0 && isNum(a.shares) && a.shares > 0)) return NaN;
-    const f = (gr) => { const r = dcf({ ...a, growth: gr }); return r.ok ? r.perShare - price : NaN; };
-    let lo = -0.3, hi = 0.6, flo = f(lo), fhi = f(hi);
-    if (!isNum(flo) || !isNum(fhi) || flo * fhi > 0) return NaN;
-    for (let i = 0; i < 80; i++) {
-      const mid = (lo + hi) / 2, fm = f(mid);
-      if (fm * flo <= 0) { hi = mid; fhi = fm; } else { lo = mid; flo = fm; }
+  /** Everything the Market and Valuation views, and the exports, show. */
+  function runValuation(setup) {
+    const f = setup.facts, mk = setup.market, cc = costOfCapital(mk, f), price = isNum(mk.price) && mk.price > 0 ? mk.price : null;
+    const res = { cc, scen: {}, warnings: [], price };
+    const resolve = (k) => { const s = setup.scen[k], wacc = cc.wacc + s.waccShift; return { ...s, wacc, ronic: Math.max(wacc + s.ronicSpread, s.gT + 0.01) }; };
+    for (const k of Object.keys(setup.scen)) {
+      const s = resolve(k), r = dcfRun(s, f, mk.tax, setup.midYear);
+      r.inputs = s;
+      if (price && r.ok) r.upside = r.perShare / price - 1;
+      if (s.gT > mk.nominal_gdp) r.warnings.push("Terminal growth is above long-run nominal GDP.");
+      if (s.gT >= mk.rf) r.warnings.push("Terminal growth is at or above the risk-free rate.");
+      res.scen[k] = r;
     }
-    return (lo + hi) / 2;
-  }
-
-  function sensitivity(a, waccSteps = [-0.02, -0.01, 0, 0.01, 0.02], gSteps = [-0.02, -0.01, 0, 0.01, 0.02]) {
-    return {
-      waccs: waccSteps.map((d) => a.wacc + d), gs: gSteps.map((d) => a.terminalGrowth + d),
-      grid: waccSteps.map((dw) => gSteps.map((dg) => { const r = dcf({ ...a, wacc: a.wacc + dw, terminalGrowth: a.terminalGrowth + dg }); return r.ok ? r.perShare : NaN; })),
-    };
+    const ok = Object.values(res.scen).every((r) => r.ok);
+    const probs = Object.values(setup.scen).reduce((a, s) => a + s.prob, 0);
+    if (ok) {
+      res.weighted = Object.entries(res.scen).reduce((a, [k, r]) => a + r.perShare * setup.scen[k].prob, 0) / (probs || 1);
+      const vals = Object.values(res.scen).map((r) => r.perShare);
+      res.low = Math.min(...vals); res.high = Math.max(...vals);
+      if (price) res.weightedUpside = res.weighted / price - 1;
+    }
+    if (Math.abs(probs - 1) > 0.001) res.warnings.push(`Probabilities add up to ${(probs * 100).toFixed(0)}%, not 100%.`);
+    const base = res.scen.base;
+    if (base && base.ok) {
+      const b = base.inputs, Nrows = base.rows, N = Nrows.length;
+      const val = (w, g) => {
+        let pv = 0;
+        for (const r of Nrows) pv += r.fcff / (1 + w) ** r.t;
+        const tv = (Nrows[N - 1].nopat * (1 + g) * (1 - g / b.ronic)) / (w - g);
+        return ((pv + tv / (1 + w) ** N) * (setup.midYear ? (1 + w) ** 0.5 : 1) + f.netCash - f.nci) / f.shares;
+      };
+      const dW = [-0.02, -0.01, 0, 0.01, 0.02], dG = [-0.01, -0.005, 0, 0.005, 0.01];
+      res.sensWG = { rows: dW.map((d) => b.wacc + d), cols: dG.map((d) => b.gT + d), grid: dW.map((dw) => dG.map((dg) => (b.wacc + dw > b.gT + dg ? val(b.wacc + dw, b.gT + dg) : NaN))) };
+      const gs = [-0.04, -0.02, 0, 0.02, 0.04].map((d) => b.g1 + d), ms = [-0.02, -0.01, 0, 0.01, 0.02].map((d) => b.mT + d);
+      res.sensGM = { rows: gs, cols: ms, grid: gs.map((g1) => ms.map((mT) => { const r = dcfRun({ ...b, g1, mT }, f, mk.tax, setup.midYear); return r.ok ? r.perShare : NaN; })) };
+      if (price) {
+        const solve = (fn, lo, hi) => {
+          let flo = fn(lo), fhi = fn(hi);
+          if (!isNum(flo) || !isNum(fhi) || flo * fhi > 0) return NaN;
+          for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2, fm = fn(mid); if (fm * flo <= 0) { hi = mid; fhi = fm; } else { lo = mid; flo = fm; } }
+          return (lo + hi) / 2;
+        };
+        const at = (patch) => { const r = dcfRun({ ...b, ...patch }, f, mk.tax, setup.midYear); return r.ok ? r.perShare - price : NaN; };
+        res.impliedGrowth = solve((g1) => at({ g1 }), -0.1, 0.6);
+        res.impliedMargin = solve((mT) => at({ mT }), -0.2, 0.8);
+      }
+    }
+    // market multiples at today's price
+    if (price) {
+      const mcap = price * f.shares, evEx = mcap - f.cashLiquid + f.borrowings + f.nci, evInc = evEx + f.leases;
+      res.market = { mcap, evEx, evInc, pe: price / f.eps, evEbitdaPost: evInc / f.ebitda, evEbitdaPre: evEx / f.cashEbitda,
+        pb: mcap / f.equity, fcfYield: f.fcfAfterLeases / mcap, divYield: f.dividends / mcap };
+    }
+    // peers
+    const pr = (setup.peers || []).filter((p) => p && (isNum(p.ev_ebitda) || isNum(p.pe)));
+    const stat = (k) => { const v = pr.map((p) => p[k]).filter(isNum); return { n: v.length, q1: qtile(v, 0.25), med: qtile(v, 0.5), q3: qtile(v, 0.75) }; };
+    const peE = stat("pe"), evE = stat("ev_ebitda");
+    const fromPE = (m) => m * f.eps, fromEV = (m) => (m * f.ebitda - f.leases - f.borrowings + f.cashLiquid - f.nci) / f.shares;
+    res.peers = { pe: { ...peE, lo: fromPE(peE.q1), mid: fromPE(peE.med), hi: fromPE(peE.q3) }, ev: { ...evE, lo: fromEV(evE.q1), mid: fromEV(evE.med), hi: fromEV(evE.q3) } };
+    // football field
+    const ff = [];
+    if (ok) ff.push({ key: "dcf", label: "DCF: worst to best", lo: res.low, hi: res.high, marks: [["Base", base.perShare], ["Weighted", res.weighted]] });
+    if (res.sensWG) { const inner = res.sensWG.grid.slice(1, 4).flatMap((r) => r.slice(1, 4)).filter(isNum); ff.push({ key: "sens", label: "Base DCF: WACC ±1pp, g ±0.5pp", lo: Math.min(...inner), hi: Math.max(...inner), marks: [] }); }
+    if (peE.n >= 3) ff.push({ key: "pe", label: `Peer P/E (Q1–Q3, n=${peE.n})`, lo: res.peers.pe.lo, hi: res.peers.pe.hi, marks: [["Median", res.peers.pe.mid]] });
+    if (evE.n >= 3) ff.push({ key: "ev", label: `Peer EV/EBITDA (Q1–Q3, n=${evE.n})`, lo: res.peers.ev.lo, hi: res.peers.ev.hi, marks: [["Median", res.peers.ev.mid]] });
+    if (isNum(mk.low52) && isNum(mk.high52) && mk.high52 > 0) ff.push({ key: "52w", label: "52-week trading range", lo: mk.low52, hi: mk.high52, marks: [] });
+    res.football = ff;
+    res.entityWarning = mk.entity && mk.entity !== "corporate"
+      ? { bank: "Banks and lenders: FCFF DCF is not appropriate. Use residual income or P/B against sustainable ROE.", insurer: "Insurers: use embedded value or distributable earnings, not FCFF DCF.", holding: "Holding companies: use sum-of-the-parts; a single blended DCF can mislead." }[mk.entity] : null;
+    return res;
   }
 
   // ------------------------------------------------------------------ whole analysis
@@ -811,7 +912,7 @@
     const bases = Object.keys(panels).sort();
     const basis = bases.length ? primaryBasis(items, bases) : null;
     const quality = basis ? qualityChecks(panels[basis], ratiosBy[basis], items, findings, opts.quality || RULES.QUALITY) : [];
-    const valuation = basis ? valuationDefaults(panels[basis], ratiosBy[basis], opts.valuation || RULES.VALUATION) : null;
+    const valuation = basis ? valuationSetup(panels[basis], ratiosBy[basis]) : null;
     return { obs, issues, panels, sources, findings, items, basis, bases, ratios: ratiosBy, quality, valuation, policy };
   }
 
@@ -821,15 +922,15 @@
     const ratiosBy = finalize(result.panels, items);
     const basis = primaryBasis(items, result.bases);
     const quality = qualityChecks(result.panels[basis], ratiosBy[basis], items, result.findings, opts.quality || RULES.QUALITY);
-    const valuation = valuationDefaults(result.panels[basis], ratiosBy[basis], opts.valuation || RULES.VALUATION);
+    const valuation = valuationSetup(result.panels[basis], ratiosBy[basis]);
     return { ...result, items, basis, policy, quality, valuation, ratios: ratiosBy };
   }
 
   const ER = {
     RULES, SCALE, UNSCALED, RATIO_DEFS, detectUnit, convert, parseNumber, detectPeriods, fiscalYear, itemsToLines, readPdf,
     classifyPage, pageEntity, detectBasis, pageContext, splitLine, parseLines, detectPrimaryEntity, Mapper, norm, extractPages,
-    buildPanel, validate, addDerived, ratios, buildReviewItems, applyPolicy, primaryBasis, qualityChecks, valuationDefaults,
-    dcf, scenario, impliedGrowth, sensitivity, analyse, redecide, isNum,
+    buildPanel, validate, addDerived, ratios, buildReviewItems, applyPolicy, primaryBasis, qualityChecks,
+    companyFacts, costOfCapital, valuationSetup, dcfRun, runValuation, qtile, analyse, redecide, isNum,
   };
   root.ER = ER;
   if (typeof module !== "undefined" && module.exports) module.exports = ER;

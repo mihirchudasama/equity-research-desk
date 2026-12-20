@@ -1,27 +1,35 @@
-/* Equity Research Desk: exports (Excel, PDF, PowerPoint) built in the browser.
+/* Equity Research Desk: shared report content and the Excel workbook (built in the browser).
  *
- * buildExcel(result, {ExcelJS, ...})  -> ArrayBuffer   (ExcelJS 4.4)
- * buildPdf(result, {jsPDF, ...})      -> ArrayBuffer   (jsPDF 2.5 + autotable 3.8)
- * buildPptx(result, {PptxGenJS, ...}) -> ArrayBuffer   (PptxGenJS 3.12)
+ * buildExcel(result, {ExcelJS, JSZip, company, files, valuation}) -> ArrayBuffer   (ExcelJS 4.4)
+ * report.js adds buildPdf; deck.js adds buildPptx.
  *
- * Content is facts from the analysis. Valuation is illustrative and uses the viewer's
- * assumptions. Nothing here makes a buy or sell recommendation.
+ * Every formula is written with the value the app computed as its cached result, so viewers that
+ * do not recalculate (previews, Protected View) still show the right numbers.
+ * Valuation is a model on stated assumptions. Nothing here is a buy or sell recommendation.
  */
 (function (root) {
   "use strict";
   const ER = root.ER || (typeof require !== "undefined" ? require("./engine.js") : null);
   const isNum = ER.isNum;
 
-  // ---------------------------------------------------------------- shared content
-  const INK = "111111", RED = "E4002B", GREY = "6B6B6B", RULE = "DDDDDD", TINT = "F3F3F1";
-  const SERIES = ["E4002B", "2563EB", "00A383"];
+  // ---------------------------------------------------------------- palette and formats
+  const C = { INK: "111111", RED: "E4002B", BLUE: "2563EB", GREEN: "00A383", GREY: "6B6B6B", LIGHT: "9A9A9A", RULE: "E3E3E0", TINT: "F5F5F3",
+    OK: "0B7A50", WARN: "8A5D00", BAD: "B42318", DARK: "1C1C1C" };
+  const SERIES = [C.RED, C.BLUE, C.GREEN];
   const nIN0 = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
+  const nIN1 = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const nIN2 = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const cr = (v) => (isNum(v) ? (v < 0 ? `(${nIN0.format(-v)})` : nIN0.format(v)) : "–");
-  const pc = (v, d = 1) => (isNum(v) ? `${(v * 100).toFixed(d)}%` : "–");
-  const xx = (v) => (isNum(v) ? `${v.toFixed(2)}x` : "–");
+  const fin = (v) => isNum(v);
+  const cr = (v) => (fin(v) ? (v < 0 ? `(${nIN0.format(-v)})` : nIN0.format(v)) : "–");
+  const num = (v) => (fin(v) ? (v < 0 ? `−${nIN0.format(-v)}` : nIN0.format(v)) : "–");
+  const rs = (v) => (fin(v) ? `${v < 0 ? "−" : ""}₹${nIN0.format(Math.abs(v))}` : "–");
+  const pc = (v, d = 1) => (fin(v) ? `${v < 0 ? "−" : ""}${Math.abs(v * 100).toFixed(d)}%` : "–");
+  const xx = (v, d = 1) => (fin(v) ? `${v.toFixed(d)}x` : "–");
+  const signPct = (v, d = 1) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(d)}%` : "–");
+  const signPp = (v, d = 1) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(d)} pp` : "–");
   const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-  const fmtRatio = (name, v, kind) => kind === "pct" ? pc(v) : kind === "x" ? xx(v) : kind === "days" ? (isNum(v) ? v.toFixed(0) : "–") : cr(v);
+  const today = () => new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  const F = { cr, num, rs, pc, xx, signPct, signPp, cap1, nIN0, nIN1, nIN2, today };
 
   const STATEMENT_ROWS = {
     "Income statement": [
@@ -53,6 +61,7 @@
     ],
   };
 
+  // ---------------------------------------------------------------- shared content
   function context(result) {
     const basis = result.basis, P = result.panels[basis], R = result.ratios[basis], Y = P.years;
     return { basis, P, R, years: Y, y0: Y[0], y1: Y[Y.length - 1], yp: Y[Y.length - 2] };
@@ -63,14 +72,12 @@
   function kpis(c) {
     const { y1, yp } = c;
     return [
-      [`Revenue ${y1}`, `₹${cr(gv(c, "revenue_from_operations", y1))} cr`, `${signPct(rv(c, "Revenue growth", y1))} vs ${yp}`],
+      [`Revenue ${y1}`, `₹${nIN0.format(gv(c, "revenue_from_operations", y1))} cr`, `${signPct(rv(c, "Revenue growth", y1))} vs ${yp}`],
       ["EBITDA margin", pc(rv(c, "EBITDA margin", y1)), `${signPp(rv(c, "EBITDA margin", y1) - rv(c, "EBITDA margin", yp))} vs ${yp}`],
       ["Return on equity", pc(rv(c, "ROE", y1)), `${signPp(rv(c, "ROE", y1) - rv(c, "ROE", yp))} vs ${yp}`],
-      ["Net debt / EBITDA", xx(rv(c, "Net debt incl. leases / EBITDA", y1)), `incl. leases; ${xx(rv(c, "Net debt incl. leases / EBITDA", yp))} in ${yp}`],
+      ["Net debt / EBITDA", xx(rv(c, "Net debt incl. leases / EBITDA", y1), 2), `incl. leases; ${xx(rv(c, "Net debt incl. leases / EBITDA", yp), 2)} in ${yp}`],
     ];
   }
-  const signPct = (v) => (isNum(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)}%` : "–");
-  const signPp = (v) => (isNum(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)} pp` : "–");
 
   function observations(c) {
     const { y0, y1, years } = c;
@@ -86,9 +93,9 @@
     const cc = years.map((y) => rv(c, "CFO / EBITDA", y)).filter(isNum);
     const nd = rv(c, "Net debt excl. leases", y1);
     return {
-      cagr,
+      cagr, gmin, gmax, peak,
       growth: [
-        `Revenue rose from ₹${cr(r0)} cr in ${y0} to ₹${cr(r1)} cr in ${y1}, a ${pc(cagr)} compound annual rate.`,
+        `Revenue rose from ₹${nIN0.format(r0)} cr in ${y0} to ₹${nIN0.format(r1)} cr in ${y1}, a ${pc(cagr)} compound annual rate.`,
         g.length ? `Annual growth ranged from ${pc(gmin[1])} (${gmin[0]}) to ${pc(gmax[1])} (${gmax[0]}).` : "",
       ].filter(Boolean),
       margins: [
@@ -97,12 +104,12 @@
       ].filter(Boolean),
       returns: roe.length && roce.length ? [`ROE moved from ${pc(roe[0][1])} in ${roe[0][0]} to ${pc(roe[roe.length - 1][1])} in ${y1}; pre-tax ROCE from ${pc(roce[0][1])} to ${pc(roce[roce.length - 1][1])}.`] : [],
       cash: [
-        cc.length ? `Operating cash flow was ${xx(rv(c, "CFO / EBITDA", y1))} EBITDA in ${y1} (range ${xx(Math.min(...cc))}–${xx(Math.max(...cc))}).` : "",
-        `Free cash flow after lease payments was ₹${cr(rv(c, "FCF after leases", y1))} cr in ${y1}; capex was ${pc(rv(c, "Capex / revenue", y1))} of revenue.`,
+        cc.length ? `Operating cash flow was ${xx(rv(c, "CFO / EBITDA", y1), 2)} EBITDA in ${y1} (range ${xx(Math.min(...cc), 2)}–${xx(Math.max(...cc), 2)}).` : "",
+        `Free cash flow after lease payments was ₹${nIN0.format(rv(c, "FCF after leases", y1))} cr in ${y1}; capex was ${pc(rv(c, "Capex / revenue", y1))} of revenue.`,
       ].filter(Boolean),
       balance: [
-        (isNum(nd) && nd < 0 ? `Excluding leases the company had net cash of ₹${cr(-nd)} cr in ${y1}` : `Net debt excluding leases was ₹${cr(nd)} cr in ${y1}`) +
-          `; including lease liabilities, net debt was ₹${cr(rv(c, "Net debt incl. leases", y1))} cr.`,
+        (isNum(nd) && nd < 0 ? `Excluding leases the company had net cash of ₹${nIN0.format(-nd)} cr in ${y1}` : `Net debt excluding leases was ₹${nIN0.format(nd)} cr in ${y1}`) +
+          `; lease liabilities were ₹${nIN0.format(gv(c, "d_lease_liabilities", y1))} cr.`,
         `Receivable days were ${rv(c, "Receivable days", y1).toFixed(0)} in ${y1} versus ${rv(c, "Receivable days", y0).toFixed(0)} in ${y0}.`,
       ],
     };
@@ -110,789 +117,663 @@
 
   function quality(result) {
     const f = result.findings, pending = result.items.filter((i) => i.status === "Pending");
+    const qs = result.quality || [];
+    const count = (s) => qs.filter((q) => q.status === s).length;
     return {
       checks: f.length, passed: f.filter((x) => x.severity === "info").length, errors: f.filter((x) => x.severity === "error").length,
       values: result.obs.length, pages: new Set(result.sources.map((s) => `${s.docIdx}:${s.page}`)).size, pending,
       status: pending.length ? `PAUSED: ${pending.length} review item(s) pending` : "APPROVED",
+      pass: count("pass"), watch: count("watch"), flag: count("flag"), na: count("na"), total: qs.length,
+      flagged: qs.filter((q) => q.status === "flag"), watched: qs.filter((q) => q.status === "watch"),
     };
   }
 
-  function valuationSummary(result, inputs) {
-    const a = inputs || result.valuation;
-    if (!a) return null;
-    const base = ER.dcf(a);
-    const sc = ["bear", "base", "bull"].map((s) => [s, ER.dcf(ER.scenario(a, s, ER.RULES.VALUATION)).perShare]);
-    return { a, base, sc, sens: ER.sensitivity(a), implied: isNum(a.price) ? ER.impliedGrowth(a, a.price) : NaN };
+  /** The valuation the exports show: setup (inputs) plus the engine's results. */
+  function valuationPack(result, setup) {
+    const s = setup || result.valuation;
+    if (!s || !s.facts) return null;
+    return { s, f: s.facts, mk: s.market, res: ER.runValuation(s), keys: Object.keys(s.scen) };
   }
 
-  // ---------------------------------------------------------------- Excel
+  const ppTxt = (v) => `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)} pp`;
+  /** How each default assumption was set (for notes in the workbook, report and deck). */
+  function howSet(vp) {
+    const f = vp.f, V = ER.RULES.VALUATION.scenarios, mk = vp.mk;
+    return {
+      prob: "Scenario weights; they should add up to 100%.",
+      g1: `Base: average of ${pc(f.cagr3)} (3-year) and ${pc(f.cagrAll)} (full-period) revenue CAGR. Worst ${ppTxt(V.worst.growth_shift)}, best ${ppTxt(V.best.growth_shift)}.`,
+      gT: `Kept below long-run nominal GDP (${pc(mk.nominal_gdp)}) and at least 2 pp below WACC. Years 6–10 fade to it.`,
+      mT: `Today ${pc(f.m0)}. Worst: 5-year low less 1 pp. Base: 5-year average (${pc(f.mMid)}). Best: 5-year high (${pc(f.mHigh)}).`,
+      dep: "3-year average of (depreciation − lease principal repaid) / revenue: depreciation on owned assets.",
+      capex: `3-year average of capex / revenue. Worst ${ppTxt(V.worst.capex_shift)}.`,
+      nwc: `(Receivables + inventory − payables) / revenue, latest year. Worst ${ppTxt(V.worst.nwc_shift)}.`,
+      waccShift: "Added to the WACC worked out from the market inputs.",
+      ronicSpread: "Return on new investment above WACC after year 10. 0 means growth adds no value.",
+    };
+  }
+
+  /** Four to six plain sentences: the summary the report and deck open with. */
+  function takeaways(result, c, vp) {
+    const obs = observations(c), q = quality(result), out = [];
+    out.push(`Revenue grew ${pc(obs.cagr)} a year from ${c.y0} to ${c.y1}${isNum(rv(c, "Revenue growth", c.y1)) ? `; ${signPct(rv(c, "Revenue growth", c.y1))} in ${c.y1}` : ""}.`);
+    if (vp) {
+      const mh = vp.f.marginHist.filter(([, m]) => isNum(m)), pk = mh.reduce((a, b) => (b[1] > a[1] ? b : a), mh[0]);
+      out.push(pk && pk[0] !== c.y1 ? `Cash EBITDA margin after lease payments was ${pc(vp.f.m0)} in ${c.y1}, down from a ${pc(pk[1])} peak in ${pk[0]}.`
+        : `Cash EBITDA margin after lease payments was ${pc(vp.f.m0)} in ${c.y1}, the highest in the period.`);
+    }
+    const pb = (result.quality || []).find((x) => x.id === "profit_backed");
+    if (pb && pb.value !== "–") out.push(`Operating cash flow after lease payments was ${pb.value} reported profit over ${c.years.length} years.`);
+    out.push(obs.balance[0]);
+    if (vp && isNum(vp.res.weighted)) {
+      const r = vp.res;
+      out.push(`DCF value is ${rs(r.low)}–${rs(r.high)} a share across the three cases; probability-weighted ${rs(r.weighted)}.`);
+      if (r.price) out.push(isNum(r.impliedGrowth)
+        ? `At ${rs(r.price)} the price needs about ${pc(r.impliedGrowth)} revenue growth a year for five years; the base case assumes ${pc(vp.s.scen.base.g1)}.`
+        : `At ${rs(r.price)} the price is outside what the base case can reach by changing growth alone.`);
+    }
+    if (q.flag) out.push(`${q.flag} quality flag${q.flag > 1 ? "s" : ""}: ${q.flagged.map((x) => x.title.toLowerCase()).join(", ")}.`);
+    return out;
+  }
+
+  // ---------------------------------------------------------------- Excel helpers
   const XL = {
-    font: (o = {}) => ({ name: "Arial", size: 10, color: { argb: "FF" + (o.color || "000000") }, bold: !!o.bold, italic: !!o.italic }),
+    font: (o = {}) => ({ name: "Arial", size: o.size || 10, color: { argb: "FF" + (o.color || "000000") }, bold: !!o.bold, italic: !!o.italic }),
     fill: (hex) => ({ type: "pattern", pattern: "solid", fgColor: { argb: "FF" + hex } }),
-    NUM: '#,##0.00;(#,##0.00);"-"', PCT: '0.0%;(0.0%);"-"', DAYS: '0.0;(0.0);"-"', MULT: '0.00"x";(0.00"x");"-"',
+    NUM: '#,##0;(#,##0);"-"', NUM2: '#,##0.00;(#,##0.00);"-"', PCT: '0.0%;(0.0%);"-"', PCT2: '0.00%;(0.00%);"-"', PCT0: '0%;(0%);"-"',
+    DAYS: '0;(0);"-"', MULT: '0.0"x";(0.0"x");"-"', MULT2: '0.00"x";(0.00"x");"-"', RS: '"₹"#,##0;("₹"#,##0);"-"', RS2: '"₹"#,##0.00;("₹"#,##0.00);"-"', SH: "#,##0.0000",
+    BLUE: "0000FF", GREENLINK: "008000", YELLOW: "FFFF00", HEAD: "111111", BAND: "EDEDEA",
   };
   const colL = (n) => { let s = ""; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+  const okRes = (v) => (typeof v === "number" ? isFinite(v) : typeof v === "string" && v !== "");
 
-  function header(ws, row, values, widths) {
+  /** Write a value or formula ({f, r}) with a style. */
+  function put(ws, r, c, v, o = {}) {
+    const cell = ws.getCell(r, c);
+    if (v && typeof v === "object" && "f" in v) cell.value = okRes(v.r) ? { formula: v.f, result: v.r } : { formula: v.f };
+    else cell.value = v === undefined || (typeof v === "number" && !isFinite(v)) ? null : v;
+    cell.font = XL.font(o);
+    if (o.fmt) cell.numFmt = o.fmt;
+    if (o.fill) cell.fill = XL.fill(o.fill);
+    if (o.wrap || o.align) cell.alignment = { wrapText: !!o.wrap, vertical: "top", horizontal: o.align || undefined };
+    if (o.note) cell.note = o.note;
+    return cell;
+  }
+  function header(ws, row, values, o = {}) {
     values.forEach((v, i) => {
       const c = ws.getCell(row, i + 1);
       c.value = v;
       c.font = XL.font({ bold: true, color: "FFFFFF" });
-      c.fill = XL.fill(INK);
+      c.fill = XL.fill(o.fill || XL.HEAD);
       c.alignment = { horizontal: i ? "center" : "left", vertical: "middle", wrapText: true };
     });
-    if (widths) widths.forEach((w, i) => (ws.getColumn(i + 1).width = w));
   }
-
-  function table(ws, rows, cols, widths, start = 1) {
-    header(ws, start, cols.map((c) => c[0]), widths);
-    rows.forEach((r, i) => cols.forEach(([, get, fmt], j) => {
-      const c = ws.getCell(start + 1 + i, j + 1);
-      let v = get(r);
-      if (typeof v === "number" && !isFinite(v)) v = null;
-      c.value = v === undefined ? null : v;
-      c.font = XL.font();
-      if (fmt) c.numFmt = fmt;
-    }));
-    ws.views = [{ state: "frozen", ySplit: start }];
-    ws.autoFilter = { from: { row: start, column: 1 }, to: { row: start + rows.length, column: cols.length } };
+  function title(ws, text, sub) {
+    put(ws, 1, 1, text, { bold: true, size: 14 });
+    if (sub) put(ws, 2, 1, sub, { color: C.GREY, size: 9 });
   }
+  function widths(ws, list) { list.forEach((w, i) => (ws.getColumn(i + 1).width = w)); }
+  function printSetup(ws, landscape = true) { ws.pageSetup = { orientation: landscape ? "landscape" : "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 }; }
 
+  // Derived rows: Excel template + the same arithmetic in JS (blank cells count as 0, as in Excel).
   const DERIVED = [
-    ["Total equity", "d_total_equity", "{equity_share_capital}+{other_equity}+{non_controlling_interest}", XL.NUM],
-    ["Borrowings (total)", "d_borrowings", "{borrowings_current}+{borrowings_non_current}", XL.NUM],
-    ["Lease liabilities (total)", "d_lease_liabilities", "{lease_liabilities_current}+{lease_liabilities_non_current}", XL.NUM],
-    ["Cash + liquid investments", "d_cash_liquid", "{cash_and_equivalents}+{current_investments}+{other_bank_balances}", XL.NUM],
-    ["Trade payables (total)", "d_trade_payables", "{trade_payables_msme}+{trade_payables_others}", XL.NUM],
-    ["EBITDA (post-Ind AS 116; recurring exceptional items included)", "d_ebitda", "{total_income}-{total_expenses}+{finance_costs}+{depreciation_amortisation}-{other_income}+{d_exc_rec}", XL.NUM],
-    ["EBIT", "d_ebit", "{d_ebitda}-{depreciation_amortisation}", XL.NUM],
-    ["Effective tax rate", "d_etr", 'IFERROR({tax_expense}/{profit_before_tax},"")', XL.PCT],
-    ["FCF before leases (CFO + capex)", "d_fcf_pre", "{cash_from_operations}+{capex}", XL.NUM],
-    ["FCF after leases", "d_fcf_post", "{d_fcf_pre}+{lease_principal_paid}+{lease_interest_paid}", XL.NUM],
+    ["Total equity", "d_total_equity", "{equity_share_capital}+{other_equity}+{non_controlling_interest}", XL.NUM2, (z, y) => z("equity_share_capital", y) + z("other_equity", y) + z("non_controlling_interest", y)],
+    ["Borrowings (total)", "d_borrowings", "{borrowings_current}+{borrowings_non_current}", XL.NUM2, (z, y) => z("borrowings_current", y) + z("borrowings_non_current", y)],
+    ["Lease liabilities (total)", "d_lease_liabilities", "{lease_liabilities_current}+{lease_liabilities_non_current}", XL.NUM2, (z, y) => z("lease_liabilities_current", y) + z("lease_liabilities_non_current", y)],
+    ["Cash + liquid investments", "d_cash_liquid", "{cash_and_equivalents}+{current_investments}+{other_bank_balances}", XL.NUM2, (z, y) => z("cash_and_equivalents", y) + z("current_investments", y) + z("other_bank_balances", y)],
+    ["Trade payables (total)", "d_trade_payables", "{trade_payables_msme}+{trade_payables_others}", XL.NUM2, (z, y) => z("trade_payables_msme", y) + z("trade_payables_others", y)],
+    ["EBITDA (Ind AS 116; recurring exceptional items included)", "d_ebitda", "{total_income}-{total_expenses}+{finance_costs}+{depreciation_amortisation}-{other_income}+{d_exc_rec}", XL.NUM2,
+      (z, y) => z("total_income", y) - z("total_expenses", y) + z("finance_costs", y) + z("depreciation_amortisation", y) - z("other_income", y) + z("d_exc_rec", y)],
+    ["Cash EBITDA after lease payments", "d_cash_ebitda", "{d_ebitda}+{lease_principal_paid}+{lease_interest_paid}", XL.NUM2, (z, y) => z("d_ebitda", y) + z("lease_principal_paid", y) + z("lease_interest_paid", y)],
+    ["EBIT", "d_ebit", "{d_ebitda}-{depreciation_amortisation}", XL.NUM2, (z, y) => z("d_ebitda", y) - z("depreciation_amortisation", y)],
+    ["Effective tax rate", "d_etr", 'IFERROR({tax_expense}/{profit_before_tax},"")', XL.PCT, (z, y) => z("tax_expense", y) / z("profit_before_tax", y)],
+    ["FCF before leases (CFO + capex)", "d_fcf_pre", "{cash_from_operations}+{capex}", XL.NUM2, (z, y) => z("cash_from_operations", y) + z("capex", y)],
+    ["FCF after lease payments", "d_fcf_post", "{d_fcf_pre}+{lease_principal_paid}+{lease_interest_paid}", XL.NUM2, (z, y) => z("d_fcf_pre", y) + z("lease_principal_paid", y) + z("lease_interest_paid", y)],
+    ["Shares outstanding (crore) = profit / EPS", "d_shares", 'IFERROR({profit_after_tax}/{eps_basic_diluted},"")', XL.SH, (z, y) => z("profit_after_tax", y) / z("eps_basic_diluted", y)],
   ];
   const RATIOS_XL = [
-    ["Revenue growth", "{revenue_from_operations}/{revenue_from_operations@p}-1", XL.PCT],
-    ["EBITDA margin", "{d_ebitda}/{revenue_from_operations}", XL.PCT],
-    ["EBIT margin", "{d_ebit}/{revenue_from_operations}", XL.PCT],
-    ["PAT margin", "{profit_after_tax}/{revenue_from_operations}", XL.PCT],
-    ["Effective tax rate", "{tax_expense}/{profit_before_tax}", XL.PCT],
-    ["ROE", "{profit_after_tax}/AVERAGE({d_total_equity},{d_total_equity@p})", XL.PCT],
-    ["ROCE (pre-tax)", "{d_ebit}/AVERAGE({d_total_equity}+{d_borrowings}+{d_lease_liabilities},{d_total_equity@p}+{d_borrowings@p}+{d_lease_liabilities@p})", XL.PCT],
-    ["Receivable days", "{trade_receivables}/{revenue_from_operations}*365", XL.DAYS],
-    ["Capex / revenue", "-{capex}/{revenue_from_operations}", XL.PCT],
-    ["CFO / EBITDA", "{cash_from_operations}/{d_ebitda}", XL.MULT],
-    ["FCF after leases", "{d_fcf_post}", XL.NUM],
-    ["Net debt excl. leases", "{d_borrowings}-{d_cash_liquid}", XL.NUM],
-    ["Net debt incl. leases", "{d_borrowings}-{d_cash_liquid}+{d_lease_liabilities}", XL.NUM],
-    ["Net debt incl. leases / EBITDA", "({d_borrowings}-{d_cash_liquid}+{d_lease_liabilities})/{d_ebitda}", XL.MULT],
-    ["Interest cover", "{d_ebit}/{finance_costs}", XL.MULT],
-    ["Dividend payout", "-{dividends_paid}/{profit_after_tax}", XL.PCT],
+    ["Revenue growth", "{revenue_from_operations}/{revenue_from_operations@p}-1", XL.PCT, (z, y, p) => z("revenue_from_operations", y) / z("revenue_from_operations", p) - 1],
+    ["EBITDA margin (Ind AS 116)", "{d_ebitda}/{revenue_from_operations}", XL.PCT, (z, y) => z("d_ebitda", y) / z("revenue_from_operations", y)],
+    ["Cash EBITDA margin (after lease payments)", "{d_cash_ebitda}/{revenue_from_operations}", XL.PCT, (z, y) => z("d_cash_ebitda", y) / z("revenue_from_operations", y)],
+    ["EBIT margin", "{d_ebit}/{revenue_from_operations}", XL.PCT, (z, y) => z("d_ebit", y) / z("revenue_from_operations", y)],
+    ["PAT margin", "{profit_after_tax}/{revenue_from_operations}", XL.PCT, (z, y) => z("profit_after_tax", y) / z("revenue_from_operations", y)],
+    ["Effective tax rate", "{tax_expense}/{profit_before_tax}", XL.PCT, (z, y) => z("tax_expense", y) / z("profit_before_tax", y)],
+    ["ROE", "{profit_after_tax}/AVERAGE({d_total_equity},{d_total_equity@p})", XL.PCT, (z, y, p) => z("profit_after_tax", y) / ((z("d_total_equity", y) + z("d_total_equity", p)) / 2)],
+    ["ROCE (pre-tax)", "{d_ebit}/AVERAGE({d_total_equity}+{d_borrowings}+{d_lease_liabilities},{d_total_equity@p}+{d_borrowings@p}+{d_lease_liabilities@p})", XL.PCT,
+      (z, y, p) => z("d_ebit", y) / ((z("d_total_equity", y) + z("d_borrowings", y) + z("d_lease_liabilities", y) + z("d_total_equity", p) + z("d_borrowings", p) + z("d_lease_liabilities", p)) / 2)],
+    ["Receivable days", "{trade_receivables}/{revenue_from_operations}*365", XL.DAYS, (z, y) => (z("trade_receivables", y) / z("revenue_from_operations", y)) * 365],
+    ["Capex / revenue", "-{capex}/{revenue_from_operations}", XL.PCT, (z, y) => -z("capex", y) / z("revenue_from_operations", y)],
+    ["CFO / EBITDA", "{cash_from_operations}/{d_ebitda}", XL.MULT2, (z, y) => z("cash_from_operations", y) / z("d_ebitda", y)],
+    ["FCF after leases", "{d_fcf_post}", XL.NUM, (z, y) => z("d_fcf_post", y)],
+    ["Net debt excl. leases", "{d_borrowings}-{d_cash_liquid}", XL.NUM, (z, y) => z("d_borrowings", y) - z("d_cash_liquid", y)],
+    ["Net debt incl. leases", "{d_borrowings}-{d_cash_liquid}+{d_lease_liabilities}", XL.NUM, (z, y) => z("d_borrowings", y) - z("d_cash_liquid", y) + z("d_lease_liabilities", y)],
+    ["Net debt incl. leases / EBITDA", "({d_borrowings}-{d_cash_liquid}+{d_lease_liabilities})/{d_ebitda}", XL.MULT2, (z, y) => (z("d_borrowings", y) - z("d_cash_liquid", y) + z("d_lease_liabilities", y)) / z("d_ebitda", y)],
+    ["Interest cover", "{d_ebit}/{finance_costs}", XL.MULT, (z, y) => z("d_ebit", y) / z("finance_costs", y)],
+    ["Dividend payout", "-{dividends_paid}/{profit_after_tax}", XL.PCT, (z, y) => -z("dividends_paid", y) / z("profit_after_tax", y)],
   ];
 
   function fillTemplate(tpl, rows, col, firstCol, sheet = "") {
-    let out = tpl;
     const re = /\{([a-z_0-9]+)(@p)?\}/g;
-    let m, missingPrev = false;
+    let m, out = tpl;
     const reps = [];
     while ((m = re.exec(tpl))) {
       const c = m[2] ? col - 1 : col;
-      if (c < firstCol) { missingPrev = true; break; }
+      if (c < firstCol) return null;
       reps.push([m[0], m[1] in rows ? `${sheet}${colL(c)}${rows[m[1]]}` : "0"]);
     }
-    if (missingPrev) return null;
     for (const [a, b] of reps) out = out.split(a).join(b);
     return out;
   }
 
-  function statementSheet(wb, result, basis) {
-    const P = result.panels[basis];
-    const name = cap1(basis);
-    const ws = wb.addWorksheet(name);
-    const Y = P.years, first = 3;
-    ws.getCell("A1").value = `${name} financial statements (₹ crore, as reported unless marked derived)`;
-    ws.getCell("A1").font = XL.font({ bold: true });
-    ws.getCell("A1").font = { ...XL.font({ bold: true }), size: 12 };
-    ws.getCell("A2").value = "Blue = extracted from the PDF (the cell note gives the page and the printed line). Black = formula. Blank = not reported / nil.";
-    ws.getCell("A2").font = { ...XL.font({ color: GREY }), size: 9 };
-    header(ws, 4, ["Line item", "Metric key", ...Y], [44, 30, ...Y.map(() => 13)]);
+  // ---------------------------------------------------------------- sheet: Financials
+  function financialsSheet(wb, result) {
+    const basis = result.basis, P = result.panels[basis], Y = P.years, first = 2;
+    const ws = wb.addWorksheet("Financials");
+    title(ws, `Financial statements, ${basis} (₹ crore)`, "Blue = read from the annual reports (hover a cell for the page and printed line). Black = formula. Blank = not reported or nil.");
+    widths(ws, [52, ...Y.map(() => 13)]);
+    header(ws, 4, ["Line item", ...Y]);
     const src = new Map(result.sources.filter((s) => s.basis === basis).map((s) => [`${s.metric}|${s.fy}`, s]));
-    const rows = {};
+    const rows = {}, D = {};
+    const z = (k, y) => (k.startsWith("d_") ? (D[k] && isNum(D[k][y]) ? D[k][y] : 0) : P.rows[k] && isNum(P.rows[k][y]) ? P.rows[k][y] : 0);
     let r = 5;
-    const section = (title) => {
-      ws.getCell(r, 1).value = title;
-      ws.getCell(r, 1).font = XL.font({ bold: true });
-      for (let c = 1; c < first + Y.length; c++) ws.getCell(r, c).fill = XL.fill("EDEDEA");
-      r++;
-    };
+    const band = (t) => { for (let c = 1; c <= Y.length + 1; c++) ws.getCell(r, c).fill = XL.fill(XL.BAND); put(ws, r, 1, t, { bold: true, fill: XL.BAND }); r++; };
     for (const [sec, list] of Object.entries(STATEMENT_ROWS)) {
-      section(sec);
+      band(sec);
       for (const [label, key] of list) {
         if (!P.rows[key]) continue;
-        ws.getCell(r, 1).value = label;
-        ws.getCell(r, 1).font = XL.font();
-        ws.getCell(r, 2).value = key;
-        ws.getCell(r, 2).font = { ...XL.font({ color: "808080" }), size: 8 };
+        put(ws, r, 1, label);
         Y.forEach((fy, j) => {
           const v = P.rows[key][fy];
           if (!isNum(v)) return;
-          const c = ws.getCell(r, first + j);
-          c.value = v;
-          c.font = XL.font({ color: "0000FF" });
-          c.numFmt = key === "eps_basic_diluted" ? "0.00" : XL.NUM;
           const s = src.get(`${key}|${fy}`);
-          if (s) c.note = `${s.doc} p.${s.page} (${s.kind}); as printed: ${nIN2.format(s.value)} ${s.unit}\n${s.excerpt.slice(0, 150)}`;
+          put(ws, r, first + j, v, { color: XL.BLUE, fmt: key === "eps_basic_diluted" ? "0.00" : XL.NUM2,
+            note: s ? `${s.doc}, page ${s.page} (${s.kind === "own report" ? `${fy} report` : "comparative in next year's report"}). As printed: ${nIN2.format(s.value)} ${s.unit}\n${String(s.excerpt).slice(0, 150)}` : undefined });
         });
         rows[key] = r++;
       }
       r++;
     }
-    section("Derived (calculated)");
-    // Decision input: exceptional items the review decided are recurring (added to operating costs).
+    band("Derived (formulas)");
     rows.d_exc_rec = r;
-    ws.getCell(r, 1).value = "Exceptional items treated as recurring (from decisions)";
-    ws.getCell(r, 1).font = XL.font();
-    ws.getCell(r, 2).value = "d_exc_rec";
-    ws.getCell(r, 2).font = { ...XL.font({ color: "808080" }), size: 8 };
+    D.d_exc_rec = {};
+    put(ws, r, 1, "Exceptional items treated as recurring (from decisions)");
     Y.forEach((fy, j) => {
       const v = (P.rows.d_exceptional_in_ebitda || {})[fy];
-      const c = ws.getCell(r, first + j);
-      c.value = isNum(v) ? v : 0;
-      c.font = XL.font({ color: "0000FF" });
-      c.numFmt = XL.NUM;
-      if (isNum(v)) c.note = "Exceptional item decided 'Recurring' in the Review sheet; counted as an operating cost in EBITDA.";
+      D.d_exc_rec[fy] = isNum(v) ? v : 0;
+      put(ws, r, first + j, isNum(v) ? v : 0, { color: XL.BLUE, fmt: XL.NUM2, note: isNum(v) ? "Exceptional item the decisions treated as recurring; counted as an operating cost in EBITDA." : undefined });
     });
     r++;
-    for (const [label, key, tpl, fmt] of DERIVED) {
+    for (const [label, key, tpl, fmt, fn] of DERIVED) {
       rows[key] = r;
-      ws.getCell(r, 1).value = label;
-      ws.getCell(r, 1).font = XL.font();
-      ws.getCell(r, 2).value = key;
-      ws.getCell(r, 2).font = { ...XL.font({ color: "808080" }), size: 8 };
-      Y.forEach((_, j) => {
-        const c = ws.getCell(r, first + j);
-        c.value = { formula: fillTemplate(tpl, rows, first + j, first) };
-        c.font = XL.font();
-        c.numFmt = fmt;
+      D[key] = {};
+      put(ws, r, 1, label);
+      Y.forEach((fy, j) => {
+        const v = fn(z, fy);
+        if (isFinite(v)) D[key][fy] = v;
+        put(ws, r, first + j, { f: fillTemplate(tpl, rows, first + j, first), r: isFinite(v) ? v : undefined }, { fmt });
       });
       r++;
     }
-    ws.views = [{ state: "frozen", xSplit: 2, ySplit: 4 }];
-    return { name, rows, years: Y };
+    ws.views = [{ state: "frozen", xSplit: 1, ySplit: 4 }];
+    printSetup(ws);
+    const last = colL(first + Y.length - 1);
+    return { name: "Financials", rows, years: Y, first, last, z, ref: (k) => (k in rows ? `Financials!$${last}$${rows[k]}` : "0"), val: (k) => z(k, Y[Y.length - 1]) };
   }
 
-  function ratioSheet(wb, basis, st) {
-    const ws = wb.addWorksheet(`${cap1(basis)}_Ratios`);
-    const src = `'${st.name}'!`, Y = st.years;
-    ws.getCell("A1").value = `${cap1(basis)} ratios (live formulas linked to the ${basis} statements sheet)`;
-    ws.getCell("A1").font = { ...XL.font({ bold: true }), size: 12 };
+  // ---------------------------------------------------------------- sheet: Ratios
+  function ratiosSheet(wb, st) {
+    const ws = wb.addWorksheet("Ratios"), Y = st.years, first = 2;
+    title(ws, "Ratios (live formulas linked to the Financials sheet)", "Green = calculated from the Financials sheet. Definitions in the last column.");
+    widths(ws, [40, ...Y.map(() => 12), 80]);
+    header(ws, 4, ["Ratio", ...Y, "Definition"]);
     const defs = Object.fromEntries(ER.RATIO_DEFS.map(([n, , d]) => [n, d]));
-    header(ws, 3, ["Ratio", ...Y, "Definition"], [34, ...Y.map(() => 12), 90]);
-    RATIOS_XL.forEach(([name, tpl, fmt], i) => {
-      const r = 4 + i;
-      ws.getCell(r, 1).value = name;
-      ws.getCell(r, 1).font = XL.font();
-      Y.forEach((_, j) => {
-        const f = fillTemplate(tpl, st.rows, 3 + j, 3, src);
-        if (f === null) return;
-        const c = ws.getCell(r, 2 + j);
-        c.value = { formula: `IFERROR(${f},"")` };
-        c.font = XL.font({ color: "008000" });
-        c.numFmt = fmt;
-      });
-      const d = ws.getCell(r, 2 + Y.length);
-      d.value = defs[name] || "";
-      d.font = { ...XL.font(), size: 9 };
-      d.alignment = { wrapText: true };
-    });
-    ws.views = [{ state: "frozen", xSplit: 1, ySplit: 3 }];
-  }
-
-  function valuationSheet(wb, result, st, a) {
-    const ws = wb.addWorksheet("Valuation");
-    const Y = st.years, revRef = `'${st.name}'!${colL(3 + Y.length - 1)}${st.rows.revenue_from_operations}`;
-    ws.getColumn(1).width = 44; ws.getColumn(2).width = 16;
-    for (let c = 3; c <= 8; c++) ws.getColumn(c).width = 14;
-    ws.getColumn(9).width = 60;
-    const put = (addr, v, o = {}) => {
-      const c = ws.getCell(addr);
-      c.value = v;
-      c.font = XL.font(o);
-      if (o.fmt) c.numFmt = o.fmt;
-      if (o.fill) c.fill = XL.fill(o.fill);
-      return c;
-    };
-    put("A1", "Illustrative DCF valuation (₹ crore unless stated)", { bold: true });
-    ws.getCell("A1").font = { ...XL.font({ bold: true }), size: 12 };
-    put("A2", "Blue cells on yellow are assumptions: change them and the whole sheet recalculates. This is a calculator, not a recommendation.", { color: GREY });
-    put("A4", "Assumption", { bold: true }); put("B4", "Value", { bold: true }); put("I4", "Where it comes from", { bold: true });
-    const inputs = [
-      ["Base year revenue", { formula: revRef }, XL.NUM, `Revenue from operations, ${a.baseYear} (linked to the ${st.name} sheet)`, "008000"],
-      ["Revenue growth per year", a.growth, XL.PCT, "Default: revenue CAGR over the last three years"],
-      ["Operating cash margin after leases", a.opMargin, XL.PCT, "EBITDA minus lease principal and interest paid, / revenue; 3-year average"],
-      ["Depreciation of owned assets (% revenue)", a.depPct, XL.PCT, "D&A minus lease principal repaid (proxy for right-of-use depreciation); 3-year average"],
-      ["Capex (% revenue)", a.capexPct, XL.PCT, "Payments for PP&E and intangibles; 3-year average"],
-      ["Net working capital (% revenue)", a.nwcPct, XL.PCT, "Receivables + inventories - trade payables, latest year"],
-      ["Tax rate", a.taxRate, XL.PCT, "Effective tax rate, 3-year average (bounded 15–35%)"],
-      ["Discount rate (WACC)", a.wacc, XL.PCT, "Placeholder: set your own"],
-      ["Terminal growth", a.terminalGrowth, XL.PCT, "Placeholder: must be below the discount rate"],
-      ["Net cash excl. leases", a.netCash, XL.NUM, `Cash + liquid investments - borrowings, ${a.baseYear}. Leases are already in the cash flows`],
-      ["Shares outstanding (crore)", a.shares, "0.0000", "Profit for the year / EPS"],
-      ["Current share price (₹)", isNum(a.price) ? a.price : null, XL.NUM, "Optional: enter today's price"],
-    ];
-    inputs.forEach(([label, v, fmt, note, color], i) => {
+    defs["EBITDA margin (Ind AS 116)"] = defs["EBITDA margin"];
+    defs["Cash EBITDA margin (after lease payments)"] = "(EBITDA − lease principal − lease interest paid) / revenue: the margin after paying for leased premises and aircraft.";
+    const rows = {};
+    RATIOS_XL.forEach(([name, tpl, fmt, fn], i) => {
       const r = 5 + i;
-      put(`A${r}`, label);
-      const c = put(`B${r}`, v, { color: color || "0000FF", fmt, fill: color ? null : "FFFF00" });
-      if (!color) c.note = note;
-      put(`I${r}`, note, { color: GREY });
-    });
-    // rows: B5 rev, B6 g, B7 margin, B8 dep, B9 capex, B10 nwc, B11 tax, B12 wacc, B13 tg, B14 netcash, B15 shares, B16 price
-    const yrs = Array.from({ length: a.years }, (_, i) => `FY${+String(a.baseYear).slice(2) + i + 1}`);
-    const cols = yrs.map((_, i) => colL(3 + i)), last = cols[cols.length - 1];
-    put("A18", "Forecast", { bold: true }); put("B18", a.baseYear, { bold: true });
-    yrs.forEach((y, i) => put(`${cols[i]}18`, y, { bold: true }));
-    put("A19", "Year number", { color: GREY });
-    cols.forEach((c, i) => put(`${c}19`, i + 1, { color: GREY }));
-    const lines = [
-      [20, "Revenue", (c, p) => `${p}20*(1+$B$6)`],
-      [21, "Operating cash profit after leases", (c) => `${c}20*$B$7`],
-      [22, "Depreciation of owned assets", (c) => `${c}20*$B$8`],
-      [23, "EBIT", (c) => `${c}21-${c}22`],
-      [24, "Tax", (c) => `MAX(0,${c}23)*$B$11`],
-      [25, "Capex", (c) => `${c}20*$B$9`],
-      [26, "Increase in working capital", (c, p) => `(${c}20-${p}20)*$B$10`],
-      [27, "Free cash flow to firm", (c) => `${c}23-${c}24+${c}22-${c}25-${c}26`],
-      [28, "Discount factor", (c) => `1/(1+$B$12)^${c}19`],
-      [29, "Present value", (c) => `${c}27*${c}28`],
-    ];
-    put("B20", { formula: "$B$5" }, { fmt: XL.NUM });
-    for (const [r, label, f] of lines) {
-      put(`A${r}`, label, { bold: r === 27 });
-      cols.forEach((c, i) => put(`${c}${r}`, { formula: f(c, i ? cols[i - 1] : "B") }, { fmt: r === 28 ? "0.0000" : XL.NUM, bold: r === 27 }));
-    }
-    const out = [
-      [31, "Sum of present values", `SUM(C29:${last}29)`, XL.NUM],
-      [32, "Terminal value", `${last}27*(1+$B$13)/($B$12-$B$13)`, XL.NUM],
-      [33, "Present value of terminal value", `B32*${last}28`, XL.NUM],
-      [34, "Enterprise value", "B31+B33", XL.NUM],
-      [35, "Equity value", "B34+$B$14", XL.NUM],
-      [36, "Value per share (₹)", 'IFERROR(B35/$B$15,"")', XL.NUM],
-      [37, "Difference vs current price", 'IF($B$16="","",B36/$B$16-1)', XL.PCT],
-      [38, "Terminal value share of enterprise value", "B33/B34", XL.PCT],
-    ];
-    for (const [r, label, f, fmt] of out) { put(`A${r}`, label, { bold: r === 36 }); put(`B${r}`, { formula: f }, { fmt, bold: r === 36 }); }
-    put("A40", "Value per share (₹): discount rate down, terminal growth across", { bold: true });
-    const dg = [-0.02, -0.01, 0, 0.01, 0.02], dw = [-0.02, -0.01, 0, 0.01, 0.02];
-    dg.forEach((d, j) => put(`${colL(3 + j)}41`, { formula: `$B$13${d < 0 ? "-" : "+"}${Math.abs(d)}` }, { fmt: XL.PCT, bold: true }));
-    dw.forEach((d, i) => {
-      const r = 42 + i;
-      put(`B${r}`, { formula: `$B$12${d < 0 ? "-" : "+"}${Math.abs(d)}` }, { fmt: XL.PCT, bold: true });
-      dg.forEach((_, j) => {
-        const c = colL(3 + j);
-        put(`${c}${r}`, { formula: `IFERROR((SUMPRODUCT($C$27:$${last}$27,1/(1+$B${r})^$C$19:$${last}$19)+$${last}$27*(1+${c}$41)/($B${r}-${c}$41)/(1+$B${r})^$${last}$19+$B$14)/$B$15,"")` },
-          { fmt: XL.NUM, fill: i === 2 && j === 2 ? "EDEDEA" : null });
+      rows[name] = r;
+      put(ws, r, 1, name);
+      Y.forEach((fy, j) => {
+        const f = fillTemplate(tpl, st.rows, first + j, st.first, "Financials!");
+        if (f === null) return;
+        const v = fn(st.z, fy, Y[j - 1]);
+        put(ws, r, first + j, { f: `IFERROR(${f},"")`, r: isFinite(v) ? v : undefined }, { color: XL.GREENLINK, fmt });
       });
+      put(ws, r, first + Y.length, defs[name] || "", { size: 9, wrap: true });
     });
-    const vs = valuationSummary(result, a);
-    put("A48", "Scenarios (value per share, ₹)", { bold: true });
-    const S = ER.RULES.VALUATION.scenarios;
-    vs.sc.forEach(([s, v], i) => {
-      put(`A${49 + i}`, `${cap1(s)}: growth ${signPp(S[s].growth)}, margin ${signPp(S[s].margin)}, WACC ${signPp(S[s].wacc)}`);
-      const c = put(`B${49 + i}`, isNum(v) ? v : null, { fmt: XL.NUM });
-      c.note = "Computed in the app at export time from the assumptions above plus the scenario changes.";
-    });
-    put("A53", "Lease treatment: cash flows are after lease payments, so lease liabilities are not deducted again.", { color: GREY });
-    ws.views = [{ state: "frozen", ySplit: 4 }];
+    ws.views = [{ state: "frozen", xSplit: 1, ySplit: 4 }];
+    printSetup(ws);
+    return { rows, first };
   }
 
-  async function buildExcel(result, { ExcelJS, JSZip, company, files = [], valuation, version = "v2" }) {
+  // ---------------------------------------------------------------- sheet: Market
+  function marketSheet(wb, st, vp) {
+    const ws = wb.addWorksheet("Market");
+    const { s, f, mk, res } = vp, M = ER.RULES.MARKET, price = res.price;
+    title(ws, "Market inputs, cost of capital and multiples", `Yellow = yours to fill (today's share price, peers). Blue = reference input (${M.as_of}): check it against today's figures. Black = formula.`);
+    widths(ws, [52, 16, 16, 16, 60]);
+    const R = {};
+    let r = 4;
+    header(ws, r++, ["Input", "Value", "Status", "", "Source"]);
+    const inp = (key, label, value, fmt, status, source, o = {}) => {
+      R[key] = r;
+      put(ws, r, 1, label);
+      put(ws, r, 2, value, { color: XL.BLUE, fmt, fill: o.yellow ? XL.YELLOW : undefined });
+      put(ws, r, 3, status, { color: C.GREY, size: 9 });
+      put(ws, r, 5, source, { color: C.GREY, size: 9 });
+      r++;
+    };
+    inp("price", "Share price (₹)", price, XL.RS2, "Your input", "Type today's closing price (NSE or BSE). Everything below updates.", { yellow: true });
+    inp("date", "Price date", mk.price_date || null, undefined, "Your input", "", { yellow: true });
+    ws.getCell(R.date, 2).alignment = { horizontal: "right" };
+    inp("low", "52-week low (₹)", isNum(mk.low52) ? mk.low52 : null, XL.RS2, "Your input", "Optional: shown on the valuation range.", { yellow: true });
+    inp("high", "52-week high (₹)", isNum(mk.high52) ? mk.high52 : null, XL.RS2, "Your input", "", { yellow: true });
+    R.shares = r;
+    put(ws, r, 1, `Shares outstanding (crore), ${st.years[st.years.length - 1]}`);
+    put(ws, r, 2, { f: `Financials!$${st.last}$${st.rows.d_shares}`, r: f.shares }, { color: XL.GREENLINK, fmt: XL.SH });
+    put(ws, r, 3, "Reported", { color: C.GREY, size: 9 });
+    put(ws, r, 5, "Profit for the year / EPS (Financials sheet).", { color: C.GREY, size: 9 });
+    r++;
+    for (const k of ["rf", "erp", "beta", "credit_spread", "tax", "debt_weight", "nominal_gdp"]) {
+      inp(k, M[k].label, mk[k], k === "beta" ? "0.00" : XL.PCT2, mk[k] === M[k].value ? M[k].status : "Your input", `${M[k].source}${M[k].url ? ` · ${M[k].url}` : ""}`);
+    }
+    r++;
+    header(ws, r++, ["Cost of capital", "Value", "", "", "How"]);
+    const B = (k) => `$B$${R[k]}`;
+    const calc = (key, label, f, v, fmt, how) => { R[key] = r; put(ws, r, 1, label); put(ws, r, 2, { f, r: v }, { fmt }); put(ws, r, 5, how, { color: C.GREY, size: 9 }); r++; };
+    const P = `N(${B("price")})>0`;
+    calc("ke", "Cost of equity", `${B("rf")}+${B("beta")}*${B("erp")}`, res.cc.ke, XL.PCT2, "Risk-free rate + beta × equity risk premium (CAPM).");
+    calc("kd", "Cost of debt, before tax", `${B("rf")}+${B("credit_spread")}`, res.cc.kd, XL.PCT2, "Risk-free rate + credit spread.");
+    calc("kdat", "Cost of debt, after tax", `B${r - 1}*(1-${B("tax")})`, res.cc.kdAT, XL.PCT2, "Interest is tax-deductible.");
+    calc("debt", "Borrowings (₹ cr, excluding leases)", st.ref("d_borrowings"), f.borrowings, XL.NUM, "Leases are paid inside the cash flows, so they are not in WACC debt.");
+    calc("mve", "Market value of equity (₹ cr)", `IF(${P},${B("price")}*${B("shares")},"")`, price ? price * f.shares : undefined, XL.NUM, "Share price × shares.");
+    calc("wd", "Debt weight", `IF(${P},B${R.debt}/(B${R.debt}+B${R.mve}),${B("debt_weight")})`, res.cc.wD, XL.PCT2, "Market weights once a price is entered; otherwise the default above.");
+    calc("wacc", "WACC", `(1-B${R.wd})*B${R.ke}+B${R.wd}*B${R.kdat}`, res.cc.wacc, XL.PCT2, "Feeds the DCF sheet.");
+    ws.getCell(R.wacc, 1).font = XL.font({ bold: true });
+    ws.getCell(R.wacc, 2).font = XL.font({ bold: true });
+    r++;
+    header(ws, r++, ["Market multiples at the share price", "Value", "", "", "How"]);
+    const m = res.market || {};
+    calc("mcap", "Market capitalisation (₹ cr)", `IF(${P},${B("price")}*${B("shares")},"")`, m.mcap, XL.NUM, "");
+    calc("evx", "Enterprise value excl. leases (₹ cr)", `IF(${P},B${R.mcap}-${st.ref("d_cash_liquid")}+${st.ref("d_borrowings")}+${st.ref("non_controlling_interest")},"")`, m.evEx, XL.NUM, "Market cap − cash and liquid investments + borrowings + minority interest.");
+    calc("evi", "Enterprise value incl. leases (₹ cr)", `IF(${P},B${R.evx}+${st.ref("d_lease_liabilities")},"")`, m.evInc, XL.NUM, "Adds lease liabilities: pairs with EBITDA after Ind AS 116.");
+    calc("pe", "Price / earnings", `IF(${P},${B("price")}/${st.ref("eps_basic_diluted")},"")`, m.pe, XL.MULT, "Latest reported EPS.");
+    calc("eve", "EV / EBITDA (Ind AS 116)", `IF(${P},B${R.evi}/${st.ref("d_ebitda")},"")`, m.evEbitdaPost, XL.MULT, "EV incl. leases / EBITDA before lease payments.");
+    calc("evc", "EV / cash EBITDA (after lease payments)", `IF(${P},B${R.evx}/${st.ref("d_cash_ebitda")},"")`, m.evEbitdaPre, XL.MULT, "EV excl. leases / EBITDA after lease payments.");
+    calc("pb", "Price / book", `IF(${P},B${R.mcap}/${st.ref("d_total_equity")},"")`, m.pb, XL.MULT2, "");
+    calc("fcfy", "Free cash flow yield (after leases)", `IF(${P},${st.ref("d_fcf_post")}/B${R.mcap},"")`, m.fcfYield, XL.PCT, "");
+    calc("dy", "Dividend yield", `IF(${P},-${st.ref("dividends_paid")}/B${R.mcap},"")`, m.divYield, XL.PCT, "Dividends paid in the latest year / market cap.");
+    r++;
+    header(ws, r++, ["Peers (type names and multiples)", "P/E", "EV/EBITDA", "", "Note"]);
+    const peers = (s.peers || []).slice(0, 8);
+    R.peer0 = r;
+    for (let i = 0; i < 8; i++) {
+      const p = peers[i] || {};
+      put(ws, r, 1, p.name || null, { fill: XL.YELLOW, color: XL.BLUE });
+      put(ws, r, 2, isNum(p.pe) ? p.pe : null, { fill: XL.YELLOW, color: XL.BLUE, fmt: XL.MULT });
+      put(ws, r, 3, isNum(p.ev_ebitda) ? p.ev_ebitda : null, { fill: XL.YELLOW, color: XL.BLUE, fmt: XL.MULT });
+      if (i === 0) put(ws, r, 5, "EV/EBITDA as reported after Ind AS 116 (EV including leases). Use the same year for every peer.", { color: C.GREY, size: 9 });
+      r++;
+    }
+    const endP = R.peer0 + 7;
+    const st2 = (key, label, fn, vPE, vEV, fmt) => {
+      R[key] = r; put(ws, r, 1, label);
+      put(ws, r, 2, { f: `IFERROR(${fn("B")},"")`, r: vPE }, { fmt });
+      put(ws, r, 3, { f: `IFERROR(${fn("C")},"")`, r: vEV }, { fmt });
+      r++;
+    };
+    const pe = res.peers.pe, ev = res.peers.ev;
+    st2("med", "Median", (c) => `MEDIAN(${c}${R.peer0}:${c}${endP})`, pe.n ? pe.med : undefined, ev.n ? ev.med : undefined, XL.MULT);
+    st2("q1", "Lower quartile", (c) => `QUARTILE(${c}${R.peer0}:${c}${endP},1)`, pe.n ? pe.q1 : undefined, ev.n ? ev.q1 : undefined, XL.MULT);
+    st2("q3", "Upper quartile", (c) => `QUARTILE(${c}${R.peer0}:${c}${endP},3)`, pe.n ? pe.q3 : undefined, ev.n ? ev.q3 : undefined, XL.MULT);
+    R.impl = r;
+    put(ws, r, 1, "Value per share at the median multiple (₹)");
+    put(ws, r, 2, { f: `IFERROR(B${R.med}*${st.ref("eps_basic_diluted")},"")`, r: pe.n ? pe.mid : undefined }, { fmt: XL.RS });
+    put(ws, r, 3, { f: `IFERROR((C${R.med}*${st.ref("d_ebitda")}-${st.ref("d_lease_liabilities")}-${st.ref("d_borrowings")}+${st.ref("d_cash_liquid")}-${st.ref("non_controlling_interest")})/${B("shares")},"")`, r: ev.n ? ev.mid : undefined }, { fmt: XL.RS });
+    put(ws, r, 5, "P/E × EPS; EV/EBITDA × EBITDA less leases and debt, plus cash, per share.", { color: C.GREY, size: 9 });
+    r += 2;
+    header(ws, r++, ["What today's price implies (reverse DCF, base case)", "Value", "", "", "How"]);
+    R.ig = r;
+    put(ws, r, 1, "Revenue growth needed in years 1–5");
+    put(ws, r, 2, price && isNum(res.impliedGrowth) ? res.impliedGrowth : null, { fmt: XL.PCT });
+    put(ws, r, 5, price ? "Worked out by the app at the price above. To redo here: Data > What-If Analysis > Goal Seek, set DCF base value per share to the price by changing DCF C6." : "Enter a price in the app to work this out.", { color: C.GREY, size: 9 });
+    r++;
+    R.im = r;
+    put(ws, r, 1, "Or: cash EBITDA margin needed by year 5");
+    put(ws, r, 2, price && isNum(res.impliedMargin) ? res.impliedMargin : null, { fmt: XL.PCT });
+    put(ws, r, 5, "Holding base-case growth; Goal Seek on DCF C8 instead.", { color: C.GREY, size: 9 });
+    printSetup(ws);
+    return { R, B: (k) => `Market!$B$${R[k]}` };
+  }
+
+  // ---------------------------------------------------------------- sheet: DCF
+  function dcfSheet(wb, st, ms, vp) {
+    const ws = wb.addWorksheet("DCF");
+    const { s, f, res } = vp, V = ER.RULES.VALUATION, N = V.horizon_years, FD = V.fade_from_year, MN = V.margin_years;
+    const keys = ["worst", "base", "best"].filter((k) => s.scen[k]), how = howSet(vp);
+    const SC = Object.fromEntries(keys.map((k, i) => [k, colL(2 + i)]));
+    title(ws, "Discounted cash flow: worst, base and best cases (₹ crore)",
+      "Cash flows are after lease payments (the pre-Ind AS 116 view), so lease liabilities are not deducted again. Blue = assumption you can change. Black = formula.");
+    widths(ws, [50]);
+    for (let c = 2; c <= N + 1; c++) ws.getColumn(c).width = 12;
+    const A = { prob: 5, g1: 6, gT: 7, mT: 8, dep: 9, capex: 10, nwc: 11, wshift: 12, wacc: 13, spread: 14, ronic: 15, tax: 16 };
+    header(ws, 4, ["Assumptions", ...keys.map((k) => s.scen[k].label), "How the default was set", ...Array(N - keys.length - 1).fill("")]);
+    ws.getCell(4, 2 + keys.length).alignment = { horizontal: "left" };
+    const rowIn = (key, label, prop, fmt, note) => {
+      put(ws, A[key], 1, label);
+      keys.forEach((k) => put(ws, A[key], colN(k), s.scen[k][prop], { color: XL.BLUE, fmt }));
+      put(ws, A[key], 2 + keys.length, note, { color: C.GREY, size: 9 });
+    };
+    const colN = (k) => 2 + keys.indexOf(k);
+    rowIn("prob", "Probability", "prob", XL.PCT0, how.prob);
+    rowIn("g1", `Revenue growth, years 1–${FD}`, "g1", XL.PCT, how.g1);
+    rowIn("gT", `Terminal growth (after year ${N})`, "gT", XL.PCT, how.gT);
+    rowIn("mT", `Cash EBITDA margin reached by year ${MN}`, "mT", XL.PCT, how.mT);
+    rowIn("dep", "Depreciation on owned assets, % of revenue", "dep", XL.PCT2, how.dep);
+    rowIn("capex", "Capex, % of revenue", "capex", XL.PCT2, how.capex);
+    rowIn("nwc", "Working capital, % of the change in revenue", "nwc", XL.PCT2, how.nwc);
+    rowIn("wshift", "WACC adjustment", "waccShift", XL.PCT2, how.waccShift);
+    put(ws, A.wacc, 1, "WACC", { bold: true });
+    keys.forEach((k) => put(ws, A.wacc, colN(k), { f: `${ms.B("wacc")}+${SC[k]}${A.wshift}`, r: res.scen[k].inputs.wacc }, { fmt: XL.PCT2, bold: true }));
+    put(ws, A.wacc, 2 + keys.length, "From the Market sheet, plus the adjustment.", { color: C.GREY, size: 9 });
+    rowIn("spread", "Return on new capital above WACC", "ronicSpread", XL.PCT2, how.ronicSpread);
+    put(ws, A.ronic, 1, "Return on new capital (terminal period)");
+    keys.forEach((k) => put(ws, A.ronic, colN(k), { f: `MAX(${SC[k]}${A.wacc}+${SC[k]}${A.spread},${SC[k]}${A.gT}+0.01)`, r: res.scen[k].inputs.ronic }, { fmt: XL.PCT2 }));
+    put(ws, A.ronic, 2 + keys.length, "At least terminal growth + 1 pp.", { color: C.GREY, size: 9 });
+    put(ws, A.tax, 1, "Tax rate");
+    keys.forEach((k) => put(ws, A.tax, colN(k), { f: ms.B("tax"), r: vp.mk.tax }, { fmt: XL.PCT2, color: XL.GREENLINK }));
+    // starting point
+    const S = { rev: 19, m0: 20, nc: 21, nci: 22, sh: 23, mid: 24, price: 25 };
+    header(ws, 18, ["Starting point", "Value", "", "", "Source", ...Array(N - 5).fill("")]);
+    ws.getCell(18, 5).alignment = { horizontal: "left" };
+    const sp = (key, label, v, fmt, note, o = {}) => { put(ws, S[key], 1, label); put(ws, S[key], 2, v, { fmt, ...o }); put(ws, S[key], 5, note, { color: C.GREY, size: 9 }); };
+    const y1 = st.years[st.years.length - 1];
+    sp("rev", `Revenue, ${y1}`, { f: st.ref("revenue_from_operations"), r: f.rev }, XL.NUM, "Financials sheet.", { color: XL.GREENLINK });
+    sp("m0", `Cash EBITDA margin, ${y1}`, { f: `${st.ref("d_cash_ebitda")}/${st.ref("revenue_from_operations")}`, r: f.m0 }, XL.PCT, "EBITDA less lease principal and interest paid, over revenue.", { color: XL.GREENLINK });
+    sp("nc", "Net cash excluding leases", { f: `${st.ref("d_cash_liquid")}-${st.ref("d_borrowings")}`, r: f.netCash }, XL.NUM, "Cash and liquid investments − borrowings.", { color: XL.GREENLINK });
+    sp("nci", "Non-controlling interest", { f: st.ref("non_controlling_interest"), r: f.nci }, XL.NUM, "Deducted from equity value.", { color: XL.GREENLINK });
+    sp("sh", "Shares outstanding (crore)", { f: ms.B("shares"), r: f.shares }, XL.SH, "Market sheet.", { color: XL.GREENLINK });
+    sp("mid", "Mid-year discounting (1 = on, 0 = off)", s.midYear ? 1 : 0, "0", "Cash arrives through the year, not on its last day.", { color: XL.BLUE });
+    sp("price", "Share price (₹)", { f: `IF(N(${ms.B("price")})>0,${ms.B("price")},"")`, r: res.price || undefined }, XL.RS2, "Market sheet.", { color: XL.GREENLINK });
+
+    const blocks = {};
+    keys.forEach((k, bi) => {
+      const R0 = 28 + bi * 27, sc = s.scen[k], d = res.scen[k], X = (a) => `$${SC[k]}$${A[a]}`;
+      const L = { hdr: R0, yr: R0 + 1, g: R0 + 2, rev: R0 + 3, m: R0 + 4, e: R0 + 5, d: R0 + 6, ebit: R0 + 7, tax: R0 + 8, nopat: R0 + 9, cap: R0 + 10,
+        nwc: R0 + 11, fcff: R0 + 12, df: R0 + 13, pv: R0 + 14, sum: R0 + 16, tv: R0 + 17, pvtv: R0 + 18, ev: R0 + 19, nc: R0 + 20, eq: R0 + 21,
+        ps: R0 + 22, tvs: R0 + 23, exit: R0 + 24, up: R0 + 25 };
+      blocks[k] = L;
+      const rows = d.rows || [];
+      header(ws, L.hdr, [`${sc.label} case (${pc(sc.prob, 0)} weight)`, ...rows.map((x) => x.year)], { fill: k === "base" ? C.RED : XL.HEAD });
+      const label = (key, t, o) => put(ws, L[key], 1, t, o);
+      label("yr", "Year"); label("g", "Revenue growth"); label("rev", "Revenue"); label("m", "Cash EBITDA margin"); label("e", "Cash EBITDA (after lease payments)");
+      label("d", "Depreciation, owned assets"); label("ebit", "EBIT (after lease costs)"); label("tax", "Tax on EBIT"); label("nopat", "NOPAT");
+      label("cap", "Capex"); label("nwc", "Increase in working capital"); label("fcff", "Free cash flow to the firm", { bold: true });
+      label("df", "Discount factor"); label("pv", "Present value");
+      for (let t = 1; t <= N; t++) {
+        const c = 1 + t, Lc = colL(c), Pc = colL(c - 1), row = rows[t - 1] || {};
+        put(ws, L.yr, c, t, { fmt: "0" });
+        put(ws, L.g, c, { f: `IF(${Lc}${L.yr}<=${FD},${X("g1")},${X("g1")}+(${X("gT")}-${X("g1")})*(${Lc}${L.yr}-${FD})/${N - FD})`, r: row.g }, { fmt: XL.PCT });
+        put(ws, L.rev, c, { f: t === 1 ? `$B$${S.rev}*(1+${Lc}${L.g})` : `${Pc}${L.rev}*(1+${Lc}${L.g})`, r: row.rev }, { fmt: XL.NUM });
+        put(ws, L.m, c, { f: `$B$${S.m0}+(${X("mT")}-$B$${S.m0})*MIN(${Lc}${L.yr},${MN})/${MN}`, r: row.m }, { fmt: XL.PCT });
+        put(ws, L.e, c, { f: `${Lc}${L.rev}*${Lc}${L.m}`, r: row.ebitda }, { fmt: XL.NUM });
+        put(ws, L.d, c, { f: `${Lc}${L.rev}*${X("dep")}`, r: row.dep }, { fmt: XL.NUM });
+        put(ws, L.ebit, c, { f: `${Lc}${L.e}-${Lc}${L.d}`, r: row.ebit }, { fmt: XL.NUM });
+        put(ws, L.tax, c, { f: `MAX(0,${Lc}${L.ebit})*${X("tax")}`, r: row.tax }, { fmt: XL.NUM });
+        put(ws, L.nopat, c, { f: `${Lc}${L.ebit}-${Lc}${L.tax}`, r: row.nopat }, { fmt: XL.NUM });
+        put(ws, L.cap, c, { f: `${Lc}${L.rev}*${X("capex")}`, r: row.capex }, { fmt: XL.NUM });
+        put(ws, L.nwc, c, { f: t === 1 ? `(${Lc}${L.rev}-$B$${S.rev})*${X("nwc")}` : `(${Lc}${L.rev}-${Pc}${L.rev})*${X("nwc")}`, r: row.dnwc }, { fmt: XL.NUM });
+        put(ws, L.fcff, c, { f: `${Lc}${L.nopat}+${Lc}${L.d}-${Lc}${L.cap}-${Lc}${L.nwc}`, r: row.fcff }, { fmt: XL.NUM, bold: true });
+        put(ws, L.df, c, { f: `1/(1+${X("wacc")})^${Lc}${L.yr}`, r: row.df }, { fmt: "0.0000" });
+        put(ws, L.pv, c, { f: `${Lc}${L.fcff}*${Lc}${L.df}`, r: row.pv }, { fmt: XL.NUM });
+      }
+      const LN = colL(1 + N);
+      const out = (key, t, f, v, fmt, o = {}) => { put(ws, L[key], 1, t, o); put(ws, L[key], 2, { f, r: v }, { fmt, ...o }); };
+      out("sum", "Sum of present values, years 1–" + N, `SUM(B${L.pv}:${LN}${L.pv})`, d.sumPV, XL.NUM);
+      out("tv", `Terminal value at year ${N}: NOPAT × (1 + g) × (1 − g / return on new capital) / (WACC − g)`, `${LN}${L.nopat}*(1+${X("gT")})*(1-${X("gT")}/${X("ronic")})/(${X("wacc")}-${X("gT")})`, d.tv, XL.NUM);
+      out("pvtv", "Present value of terminal value", `B${L.tv}*${LN}${L.df}`, d.pvTV, XL.NUM);
+      out("ev", "Enterprise value (with mid-year adjustment)", `(B${L.sum}+B${L.pvtv})*IF($B$${S.mid}=1,(1+${X("wacc")})^0.5,1)`, d.ev, XL.NUM);
+      out("nc", "Add net cash, less non-controlling interest", `$B$${S.nc}-$B$${S.nci}`, f.netCash - f.nci, XL.NUM);
+      out("eq", "Equity value", `B${L.ev}+B${L.nc}`, d.equity, XL.NUM);
+      out("ps", "Value per share (₹)", `B${L.eq}/$B$${S.sh}`, d.perShare, XL.RS, { bold: true });
+      out("tvs", "Share of value from the terminal value", `B${L.pvtv}/(B${L.sum}+B${L.pvtv})`, d.tvShare, XL.PCT);
+      out("exit", "Implied exit multiple: terminal value / year-10 cash EBITDA", `B${L.tv}/${LN}${L.e}`, d.exitMultiple, XL.MULT);
+      out("up", "Upside / (downside) vs share price", `IF(N($B$${S.price})>0,B${L.ps}/$B$${S.price}-1,"")`, d.upside, XL.PCT);
+    });
+    // summary and sensitivity
+    const SR = 28 + keys.length * 27;
+    header(ws, SR, ["Value per share (₹)", ...keys.map((k) => s.scen[k].label), "Weighted"]);
+    const wcol = colL(2 + keys.length), kc = keys.map((k) => SC[k]);
+    put(ws, SR + 1, 1, "Value per share", { bold: true });
+    keys.forEach((k) => put(ws, SR + 1, colN(k), { f: `B${blocks[k].ps}`, r: res.scen[k].perShare }, { fmt: XL.RS, bold: true }));
+    put(ws, SR + 1, 2 + keys.length, { f: `SUMPRODUCT(${kc[0]}${A.prob}:${kc[kc.length - 1]}${A.prob},${kc[0]}${SR + 1}:${kc[kc.length - 1]}${SR + 1})/SUM(${kc[0]}${A.prob}:${kc[kc.length - 1]}${A.prob})`, r: res.weighted }, { fmt: XL.RS, bold: true });
+    put(ws, SR + 2, 1, "Upside / (downside) vs share price");
+    [...keys.map((k) => [colN(k), res.scen[k].upside]), [2 + keys.length, res.weightedUpside]].forEach(([c, v]) =>
+      put(ws, SR + 2, c, { f: `IF(N($B$${S.price})>0,${colL(c)}${SR + 1}/$B$${S.price}-1,"")`, r: v }, { fmt: XL.PCT }));
+    const sens = res.sensWG, B = blocks.base;
+    let sensRow = null;
+    if (sens && B) {
+      const T = SR + 4;
+      sensRow = T;
+      put(ws, T, 1, "Base case value per share (₹): WACC down the side, terminal growth across the top", { bold: true });
+      put(ws, T + 1, 1, "WACC \\ terminal growth", { bold: true, color: C.GREY });
+      const dG = [-0.01, -0.005, 0, 0.005, 0.01], dW = [-0.02, -0.01, 0, 0.01, 0.02];
+      const BC = SC.base;
+      dG.forEach((dg, j) => put(ws, T + 1, 2 + j, { f: `$${BC}$${A.gT}${dg ? (dg > 0 ? "+" : "-") + Math.abs(dg) : ""}`, r: sens.cols[j] }, { fmt: XL.PCT, bold: true, fill: XL.BAND }));
+      dW.forEach((dw, i) => {
+        const r = T + 2 + i;
+        put(ws, r, 1, { f: `$${BC}$${A.wacc}${dw ? (dw > 0 ? "+" : "-") + Math.abs(dw) : ""}`, r: sens.rows[i] }, { fmt: XL.PCT2, bold: true, fill: XL.BAND });
+        dG.forEach((_, j) => {
+          const g = `${colL(2 + j)}$${T + 1}`, w = `$A${r}`, LN = colL(1 + N);
+          const f = `IF(${w}>${g},((SUMPRODUCT($B$${B.fcff}:$${LN}$${B.fcff},1/(1+${w})^$B$${B.yr}:$${LN}$${B.yr})+$${LN}$${B.nopat}*(1+${g})*(1-${g}/$${BC}$${A.ronic})/(${w}-${g})/(1+${w})^${N})*IF($B$${S.mid}=1,(1+${w})^0.5,1)+$B$${S.nc}-$B$${S.nci})/$B$${S.sh},"")`;
+          put(ws, r, 2 + j, { f, r: sens.grid[i][j] }, { fmt: XL.RS, fill: i === 2 && j === 2 ? "FBD5DA" : undefined, bold: i === 2 && j === 2 });
+        });
+      });
+      put(ws, T + 8, 1, "The explicit 10-year cash flows stay as in the base case; only the discount rate and the terminal value change.", { color: C.GREY, size: 9 });
+    }
+    ws.views = [{ state: "frozen", xSplit: 1, ySplit: 0 }];
+    printSetup(ws);
+    return { A, S, SC, blocks, SR, wcol, sensRow };
+  }
+
+  // ---------------------------------------------------------------- sheet: Sources and checks
+  function sourcesSheet(wb, result, vp) {
+    const ws = wb.addWorksheet("Sources and checks");
+    title(ws, "Sources and checks", "Decisions the rules made, checks that did not pass, where market inputs came from, and the page behind every figure.");
+    widths(ws, [10, 34, 60, 22, 16, 14, 9, 14, 70]);
+    let r = 4;
+    put(ws, r++, 1, "Decisions", { bold: true, size: 12 });
+    header(ws, r++, ["#", "Item", "Detail", "Decision", "Status", "Why"]);
+    const d0 = r;
+    result.items.forEach((it, i) => {
+      put(ws, r, 1, i + 1);
+      put(ws, r, 2, it.item, { wrap: true });
+      put(ws, r, 3, it.detail, { wrap: true, size: 9 });
+      put(ws, r, 4, it.decision || "", { wrap: true });
+      const c = put(ws, r, 5, it.status, { fill: it.status === "Pending" ? XL.YELLOW : undefined, bold: it.status === "Pending" });
+      c.dataValidation = { type: "list", allowBlank: false, formulae: ['"Pending,Auto-approved,Approved,Rejected"'] };
+      put(ws, r, 6, it.note || "", { wrap: true, size: 9 });
+      ws.mergeCells(r, 6, r, 9);
+      r++;
+    });
+    if (!result.items.length) put(ws, r++, 2, "Nothing needed a decision.", { color: C.GREY });
+    const d1 = Math.max(d0, r - 1);
+    r++;
+    const fails = result.findings.filter((x) => x.severity !== "info");
+    put(ws, r++, 1, `Checks: ${result.findings.length} run, ${result.findings.length - fails.length} passed`, { bold: true, size: 12 });
+    if (fails.length) {
+      header(ws, r++, ["Year", "Basis", "Check", "Result", "Message"]);
+      for (const x of fails) {
+        put(ws, r, 1, x.fy); put(ws, r, 2, x.basis); put(ws, r, 3, x.rule); put(ws, r, 4, x.severity === "error" ? "Failed" : "Note", { color: x.severity === "error" ? C.BAD : C.WARN, bold: true });
+        put(ws, r, 5, x.message, { wrap: true, size: 9 }); ws.mergeCells(r, 5, r, 9); r++;
+      }
+    } else put(ws, r++, 2, "Every balance-sheet, cash-flow and profit tie-out passed.", { color: C.OK });
+    r++;
+    if (vp) {
+      const M = ER.RULES.MARKET;
+      put(ws, r++, 1, `Market inputs (reference date: ${M.as_of})`, { bold: true, size: 12 });
+      header(ws, r++, ["", "Input", "Source", "Value", "Status"]);
+      for (const k of ["rf", "erp", "beta", "credit_spread", "tax", "debt_weight", "nominal_gdp"]) {
+        put(ws, r, 2, M[k].label, { wrap: true });
+        put(ws, r, 3, `${M[k].source}${M[k].url ? `\n${M[k].url}` : ""}`, { wrap: true, size: 9 });
+        put(ws, r, 4, vp.mk[k], { fmt: k === "beta" ? "0.00" : XL.PCT2 });
+        put(ws, r, 5, vp.mk[k] === M[k].value ? M[k].status : "Your input");
+        r++;
+      }
+      put(ws, r, 2, "Share price");
+      put(ws, r, 3, vp.res.price ? `Entered by you${vp.mk.price_date ? ` (${vp.mk.price_date})` : ""}` : "Not entered", { size: 9 });
+      put(ws, r, 4, vp.res.price || null, { fmt: XL.RS2 });
+      put(ws, r, 5, vp.res.price ? "Your input" : "Missing");
+      r += 2;
+    }
+    const basis = result.basis;
+    const srcs = result.sources.filter((s) => s.basis === basis).sort((a, b) => (a.stmt + a.metric + a.fy).localeCompare(b.stmt + b.metric + b.fy));
+    put(ws, r++, 1, `Where each figure came from (${basis})`, { bold: true, size: 12 });
+    header(ws, r++, ["Year", "Line item", "Printed label", "File", "Page", "As printed", "Unit", "Report", "Printed line"]);
+    const label = Object.fromEntries(Object.values(STATEMENT_ROWS).flat().map(([l, k]) => [k, l]));
+    for (const s of srcs) {
+      put(ws, r, 1, s.fy); put(ws, r, 2, label[s.metric] || s.metric); put(ws, r, 3, s.label, { size: 9 }); put(ws, r, 4, s.doc, { size: 9 });
+      put(ws, r, 5, s.page); put(ws, r, 6, s.value, { fmt: "#,##0.00" }); put(ws, r, 7, s.unit, { size: 9 });
+      put(ws, r, 8, s.kind === "own report" ? "Own year" : "Comparative", { size: 9 }); put(ws, r, 9, String(s.excerpt).slice(0, 160), { size: 9 });
+      r++;
+    }
+    printSetup(ws);
+    return { pendingRange: `'Sources and checks'!$E$${d0}:$E$${d1}` };
+  }
+
+  // ---------------------------------------------------------------- sheet: Summary
+  function summarySheet(ws, result, st, rt, ms, dc, src, vp, company, files = []) {
+    const c = context(result), q = quality(result), Y = st.years, first = st.first;
+    widths(ws, [44, ...Y.map(() => 13), 4]);
+    put(ws, 1, 1, company, { bold: true, size: 18 });
+    put(ws, 2, 1, `Equity research summary · ${cap1(result.basis)} statements · ₹ crore · Prepared ${today()}${files.length ? ` · From ${files.join(", ")}` : ""}`, { color: C.GREY, size: 9 });
+    let r = 4;
+    if (vp && dc) {
+      const keys = Object.keys(dc.blocks), res = vp.res;
+      header(ws, r++, ["Valuation, ₹ per share", ...keys.map((k) => vp.s.scen[k].label), "Weighted"]);
+      put(ws, r, 1, "Value per share", { bold: true });
+      keys.forEach((k, i) => put(ws, r, 2 + i, { f: `DCF!${dc.SC[k]}${dc.SR + 1}`, r: res.scen[k].perShare }, { fmt: XL.RS, bold: true, color: XL.GREENLINK }));
+      put(ws, r, 2 + keys.length, { f: `DCF!${dc.wcol}${dc.SR + 1}`, r: res.weighted }, { fmt: XL.RS, bold: true, color: XL.GREENLINK });
+      const vr = r++;
+      put(ws, r, 1, "Probability");
+      keys.forEach((k, i) => put(ws, r, 2 + i, { f: `DCF!${dc.SC[k]}${dc.A.prob}`, r: vp.s.scen[k].prob }, { fmt: XL.PCT0, color: XL.GREENLINK }));
+      put(ws, r, 2 + keys.length, { f: `SUM(B${r}:${colL(1 + keys.length)}${r})`, r: keys.reduce((a, k) => a + vp.s.scen[k].prob, 0) }, { fmt: XL.PCT0 });
+      r++;
+      put(ws, r, 1, "Upside / (downside) vs share price");
+      [...keys.map((k) => res.scen[k].upside), res.weightedUpside].forEach((v, i) =>
+        put(ws, r, 2 + i, { f: `IF(N(${ms.B("price")})>0,${colL(2 + i)}${vr}/${ms.B("price")}-1,"")`, r: v }, { fmt: XL.PCT }));
+      r++;
+      put(ws, r, 1, "Share price (₹)");
+      put(ws, r, 2, { f: `IF(N(${ms.B("price")})>0,${ms.B("price")},"Enter it on the Market sheet")`, r: res.price || "Enter it on the Market sheet" }, { fmt: XL.RS2, color: XL.GREENLINK });
+      r++;
+      put(ws, r, 1, "WACC (base case)");
+      put(ws, r, 2, { f: `DCF!$${dc.SC.base || "C"}$${dc.A.wacc}`, r: res.scen.base ? res.scen.base.inputs.wacc : undefined }, { fmt: XL.PCT2, color: XL.GREENLINK });
+      r++;
+      if (dc.blocks.base) {
+        put(ws, r, 1, "Share of base value from terminal value");
+        put(ws, r, 2, { f: `DCF!$B$${dc.blocks.base.tvs}`, r: res.scen.base.tvShare }, { fmt: XL.PCT, color: XL.GREENLINK });
+        r++;
+      }
+      r++;
+    }
+    header(ws, r++, ["Key figures (₹ crore)", ...Y]);
+    const lines = [
+      ["Revenue", (j) => ({ f: `Financials!${colL(first + j)}${st.rows.revenue_from_operations}`, r: st.z("revenue_from_operations", Y[j]) }), XL.NUM],
+      ["Revenue growth", "Revenue growth", XL.PCT], ["EBITDA margin (Ind AS 116)", "EBITDA margin (Ind AS 116)", XL.PCT],
+      ["Cash EBITDA margin (after lease payments)", "Cash EBITDA margin (after lease payments)", XL.PCT],
+      ["Profit for the year", (j) => ({ f: `Financials!${colL(first + j)}${st.rows.profit_after_tax}`, r: st.z("profit_after_tax", Y[j]) }), XL.NUM],
+      ["ROE", "ROE", XL.PCT], ["ROCE (pre-tax)", "ROCE (pre-tax)", XL.PCT], ["FCF after leases", "FCF after leases", XL.NUM],
+      ["Net debt incl. leases (negative = net cash)", "Net debt incl. leases", XL.NUM],
+    ];
+    const ratioFn = Object.fromEntries(RATIOS_XL.map(([n, tpl, , fn]) => [n, [tpl, fn]]));
+    for (const [label, how, fmt] of lines) {
+      put(ws, r, 1, label);
+      Y.forEach((fy, j) => {
+        if (typeof how === "function") { put(ws, r, 2 + j, how(j), { fmt, color: XL.GREENLINK }); return; }
+        const [tpl, fn] = ratioFn[how];
+        if (tpl.includes("@p") && j === 0) return;
+        const v = fn(st.z, fy, Y[j - 1]);
+        put(ws, r, 2 + j, { f: `Ratios!${colL(rt.first + j)}${rt.rows[how]}`, r: isFinite(v) ? v : undefined }, { fmt, color: XL.GREENLINK });
+      });
+      r++;
+    }
+    r++;
+    header(ws, r, ["Quality checks", "Result", "Value", "", "What it measures", ...Array(Math.max(0, Y.length - 4)).fill("")]);
+    ws.mergeCells(r, 3, r, 4);
+    ws.getCell(r, 5).alignment = { horizontal: "left" };
+    r++;
+    const tint = { pass: "D9F2E6", watch: "FFF1C2", flag: "FBD5DA", na: "EEEEEE" };
+    for (const x of result.quality || []) {
+      put(ws, r, 1, x.title);
+      put(ws, r, 2, { pass: "Pass", watch: "Watch", flag: "Flag", na: "n/a" }[x.status], { bold: true, fill: tint[x.status], align: "center" });
+      put(ws, r, 3, x.value, { align: "left" });
+      ws.mergeCells(r, 3, r, 4);
+      put(ws, r, 5, x.detail, { size: 9, color: C.GREY });
+      r++;
+    }
+    r++;
+    put(ws, r, 1, "Review items pending");
+    put(ws, r, 2, { f: `COUNTIF(${src.pendingRange},"Pending")`, r: q.pending.length }, { fmt: "0" });
+    r++;
+    put(ws, r, 1, "Validation checks");
+    put(ws, r, 2, `${q.checks} run; ${q.passed} passed; ${q.errors} failed`);
+    r += 2;
+    put(ws, r++, 1, "Notes", { bold: true });
+    for (const t of [
+      `Figures are read from ${result.obs.length.toLocaleString("en-IN")} printed values; every one links to its page on the Sources and checks sheet.`,
+      `Market inputs are reference values (${ER.RULES.MARKET.as_of}) plus the share price you enter. Check them before relying on the valuation.`,
+      "The DCF is a model on stated assumptions, shown as a range of cases. It is not a recommendation to buy or sell.",
+    ]) put(ws, r++, 1, t, { color: C.GREY, size: 9 });
+    ws.views = [{ state: "frozen", xSplit: 0, ySplit: 3 }];
+    printSetup(ws, false);
+  }
+
+  async function buildExcel(result, { ExcelJS, JSZip, company, files = [], valuation }) {
     const wb = new ExcelJS.Workbook();
     wb.creator = "Equity Research Desk";
     wb.calcProperties.fullCalcOnLoad = true;
-    const cover = wb.addWorksheet("Cover");
-    const review = wb.addWorksheet("Review");
-    const order = [result.basis, ...result.bases.filter((b) => b !== result.basis)];
-    let primary = null;
-    for (const b of order) {
-      const st = statementSheet(wb, result, b);
-      ratioSheet(wb, b, st);
-      if (b === result.basis) primary = st;
+    const summary = wb.addWorksheet("Summary", { properties: { tabColor: { argb: "FFE4002B" } } });
+    const st = financialsSheet(wb, result);
+    const rt = ratiosSheet(wb, st);
+    const vp = valuationPack(result, valuation);
+    let dc = null, ms = null;
+    if (vp) {
+      ms = marketSheet(wb, st, vp); // the DCF links to the market sheet, so it is built first, then the tabs are reordered
+      dc = dcfSheet(wb, st, ms, vp);
     }
-
-    const qs = wb.addWorksheet("Quality");
-    qs.getCell("A1").value = "Earnings quality and red flags (thresholds from the decision rules)";
-    qs.getCell("A1").font = { ...XL.font({ bold: true }), size: 12 };
-    table(qs, result.quality, [["Check", (q) => q.title], ["Status", (q) => q.status.toUpperCase()], ["Value", (q) => q.value],
-      ["What it measures", (q) => q.detail], ["Why it matters", (q) => q.why]], [30, 10, 26, 60, 80], 3);
-    result.quality.forEach((q, i) => {
-      const c = qs.getCell(4 + i, 2);
-      c.fill = XL.fill({ pass: "D9F2E6", watch: "FFF1C2", flag: "FBD5DA", na: "EEEEEE" }[q.status]);
-      c.font = XL.font({ bold: true });
-    });
-
-    const a = valuation || result.valuation;
-    if (a && primary) valuationSheet(wb, result, primary, a);
-
-    const vs = wb.addWorksheet("Validation");
-    table(vs, result.findings, [["Fiscal year", (f) => f.fy], ["Basis", (f) => f.basis], ["Rule", (f) => f.rule], ["Severity", (f) => f.severity],
-      ["Message", (f) => f.message], ["Needs review", (f) => (f.needsReview ? "yes" : "")]], [11, 14, 16, 10, 100, 12]);
-
-    const gs = wb.addWorksheet("Gold_Check");
-    const gold = goldSample(result.sources);
-    gs.getCell("A1").value = "Check each value against the PDF page shown. Type the figure as printed in column G (yellow); column H compares.";
-    gs.getCell("A1").font = { ...XL.font({ color: GREY }), size: 9 };
-    table(gs, gold, [["Fiscal year", (s) => s.fy], ["Basis", (s) => s.basis], ["Metric", (s) => s.metric], ["Document", (s) => s.doc],
-      ["PDF page", (s) => s.page], ["Line as extracted", (s) => s.excerpt], ["Extracted (as printed)", (s) => s.value, "#,##0.00"],
-      ["Your value from PDF", () => null], ["Match", () => null]], [12, 13, 28, 22, 9, 70, 16, 16, 12], 3);
-    gold.forEach((_, i) => {
-      const r = 4 + i;
-      gs.getCell(r, 8).fill = XL.fill("FFFF00");
-      gs.getCell(r, 8).numFmt = "#,##0.00";
-      gs.getCell(r, 9).value = { formula: `IF(H${r}="","",IF(ABS(H${r}-G${r})<0.5,"OK","MISMATCH"))` };
-    });
-
-    const srcs = [...result.sources].sort((x, y) => (x.basis + x.stmt + x.metric + x.fy).localeCompare(y.basis + y.stmt + y.metric + y.fy));
-    table(wb.addWorksheet("Source_Log"), srcs, [["Basis", (s) => s.basis], ["Fiscal year", (s) => s.fy], ["Statement", (s) => s.stmt],
-      ["Metric", (s) => s.metric], ["Printed label", (s) => s.label], ["Value as printed", (s) => s.value, "#,##0.00"], ["Unit", (s) => s.unit],
-      ["Document", (s) => s.doc], ["PDF page", (s) => s.page], ["Source", (s) => s.kind], ["Confidence", (s) => s.conf], ["Printed line", (s) => s.excerpt]],
-    [13, 10, 15, 28, 40, 14, 8, 22, 8, 15, 10, 80]);
-    table(wb.addWorksheet("Raw_Extraction"), result.obs, [["Document", (o) => o.doc], ["PDF page", (o) => o.page], ["Statement", (o) => o.stmt],
-      ["Basis", (o) => o.basis], ["Fiscal year", (o) => o.fy], ["Printed label", (o) => o.label], ["Metric", (o) => o.metric || ""],
-      ["Value as printed", (o) => o.value, "#,##0.00"], ["Unit", (o) => o.unit], ["Section", (o) => o.section], ["Confidence", (o) => o.conf]],
-    [22, 8, 15, 13, 10, 50, 28, 14, 8, 22, 10]);
-
-    // Review sheet
-    review.getCell("A1").value = `Review items. 'Auto-approved' = settled by decision policy ${result.policy.version} (rule in the note). 'Pending' needs a person: choose Approved or Rejected.`;
-    review.getCell("A1").font = XL.font({ bold: true });
-    header(review, 3, ["#", "Item", "Detail", "Options", "Status", "Decision", "Reasoning / reviewer note"], [5, 36, 70, 28, 15, 18, 80]);
-    result.items.forEach((it, i) => {
-      const r = 4 + i;
-      [i + 1, it.item, it.detail, it.options, it.status, it.decision, it.note].forEach((v, j) => {
-        const c = review.getCell(r, j + 1);
-        c.value = v;
-        c.font = XL.font();
-        c.alignment = { wrapText: true, vertical: "top" };
-      });
-      review.getCell(r, 5).dataValidation = { type: "list", allowBlank: false, formulae: ['"Pending,Auto-approved,Approved,Rejected"'] };
-      if (it.status === "Pending") for (const j of [5, 6, 7]) review.getCell(r, j).fill = XL.fill("FFFF00");
-    });
-    review.views = [{ state: "frozen", ySplit: 3 }];
-    const last = Math.max(4, 3 + result.items.length);
-
-    const q = quality(result);
-    const info = [
-      ["Company", company], ["Source files", files.join(", ")], ["Prepared", new Date().toLocaleString("en-IN")], ["Model", `Equity Research Desk ${version}`],
-      ["Units", "₹ crore (converted from the unit printed in each report; EPS in ₹)"], ["Primary basis", cap1(result.basis)],
-      ["Fiscal years", result.panels[result.basis].years.join(", ")],
-      ["Validation checks", `${q.checks} run; ${q.passed} passed; ${q.errors} failed`],
-      ["Decision policy", `${result.policy.version}: ${result.policy.source}`],
-      ["Review items pending", { formula: `COUNTIF(Review!E4:E${last},"Pending")` }],
-      ["Review gate", { formula: `IF(COUNTIF(Review!E4:E${last},"Pending")=0,"APPROVED for analysis","PAUSED - review pending")` }],
-      ["Scope", "Historical analysis with an illustrative valuation calculator. No buy or sell recommendation."],
-      ["Sheets", "Review · statements and ratios per basis · Quality · Valuation · Validation · Gold_Check · Source_Log · Raw_Extraction"],
-    ];
-    cover.getCell("A1").value = `${company}: historical analysis pack`;
-    cover.getCell("A1").font = { ...XL.font({ bold: true }), size: 16 };
-    info.forEach(([k, v], i) => {
-      cover.getCell(3 + i, 1).value = k;
-      cover.getCell(3 + i, 1).font = XL.font({ bold: true });
-      const c = cover.getCell(3 + i, 2);
-      c.value = v;
-      c.font = XL.font();
-      c.alignment = { wrapText: true, vertical: "top" };
-    });
-    cover.getColumn(1).width = 24;
-    cover.getColumn(2).width = 110;
+    const src = sourcesSheet(wb, result, vp);
+    summarySheet(summary, result, st, rt, ms, dc, src, vp, company, files);
+    const order = ["Summary", "Financials", "Ratios", "DCF", "Market", "Sources and checks"];
+    wb.worksheets.forEach((w) => { const i = order.indexOf(w.name); w.orderNo = i >= 0 ? i : 99; });
     const raw = await wb.xlsx.writeBuffer();
     const Z = JSZip || root.JSZip;
     return Z ? repackZip(raw, Z, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") : raw;
   }
 
-  const GOLD = ["revenue_from_operations", "total_expenses", "profit_before_tax", "profit_after_tax", "total_assets", "other_equity",
-    "trade_receivables", "cash_and_equivalents", "cash_from_operations", "capex"];
-  function goldSample(sources) {
-    const out = [];
-    GOLD.forEach((metric, i) => {
-      const g = sources.filter((s) => s.metric === metric).sort((a, b) => (a.fy + a.basis).localeCompare(b.fy + b.basis));
-      if (!g.length) return;
-      const idx = [...new Set([0, 1, 2].map((j) => (i + 3 * j) % g.length))].sort((a, b) => a - b);
-      idx.forEach((k) => out.push(g[k]));
-    });
+  /** Re-zip without directory entries (some viewers refuse such files); for decks also write the theme. */
+  async function repackZip(buf, Z, mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation", theme = null) {
+    const src = await Z.loadAsync(buf), out = new Z();
+    const names = Object.keys(src.files).filter((n) => !src.files[n].dir);
+    for (const n of names) {
+      if (theme && n.endsWith(".xml") && (n === "ppt/theme/theme1.xml" || n.startsWith("ppt/charts/"))) {
+        let xml = await src.files[n].async("string");
+        if (n === "ppt/theme/theme1.xml") xml = themeXml(xml, theme);
+        xml = xml.split('<c:crossesAt val="autoZero"/>').join('<c:crosses val="autoZero"/>');
+        out.file(n, xml, { createFolders: false });
+      } else out.file(n, await src.files[n].async("uint8array"), { createFolders: false });
+    }
+    return out.generateAsync({ type: "arraybuffer", compression: "DEFLATE", mimeType });
+  }
+  const SLOTS = ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"];
+  function themeXml(xml, theme) {
+    const name = String(theme.name).replace(/[&<>"]/g, "");
+    const scheme = `<a:clrScheme name="${name}">` + SLOTS.map((k) => `<a:${k}><a:srgbClr val="${theme.colors[k]}"/></a:${k}>`).join("") + "</a:clrScheme>";
+    let out = xml.replace(/<a:clrScheme\b[\s\S]*?<\/a:clrScheme>/, () => scheme);
+    if (theme.font) out = out.replace(/(<a:(?:majorFont|minorFont)>\s*<a:latin typeface=")[^"]*"/g, (_, h) => `${h}${theme.font}"`);
     return out;
   }
 
-  // ---------------------------------------------------------------- PDF (A4, vector charts)
-  const rgb = (hex) => [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
-  const pdfTxt = (s) => String(s).replace(/₹/g, "Rs ").replace(/−/g, "-").replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
-
-  function niceTicks(lo, hi, n = 4) {
-    if (lo === hi) { hi = lo + 1; }
-    const span = hi - lo, step0 = span / n, mag = 10 ** Math.floor(Math.log10(step0));
-    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= step0) || mag * 10;
-    const a = Math.floor(lo / step) * step, b = Math.ceil(hi / step) * step;
-    const t = [];
-    for (let v = a; v <= b + step / 2; v += step) t.push(Math.round(v / step) * step);
-    return t;
-  }
-
-  function pdfChart(doc, { x, y, w, h, title, cats, series, kind, fmt }) {
-    doc.setFont("helvetica", "bold"); doc.setFontSize(10); doc.setTextColor(...rgb(INK));
-    doc.text(pdfTxt(title), x, y);
-    const legendY = y + 5;
-    let lx = x;
-    doc.setFont("helvetica", "normal"); doc.setFontSize(8);
-    if (series.length > 1) series.forEach((s, i) => {
-      doc.setFillColor(...rgb(SERIES[i])); doc.rect(lx, legendY - 2.4, 3, 3, "F");
-      doc.setTextColor(...rgb(GREY)); doc.text(pdfTxt(s.name), lx + 4.5, legendY);
-      lx += 8 + doc.getTextWidth(pdfTxt(s.name));
-    });
-    const top = y + 9, bottom = y + h - 6, left = x + 14, right = x + w;
-    const vals = series.flatMap((s) => s.values).filter(isNum);
-    const ticks = niceTicks(Math.min(0, ...vals), Math.max(0, ...vals));
-    const lo = ticks[0], hi = ticks[ticks.length - 1];
-    const yy = (v) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
-    doc.setDrawColor(...rgb("E6E6E6")); doc.setLineWidth(0.2);
-    ticks.forEach((t) => {
-      doc.line(left, yy(t), right, yy(t));
-      doc.setTextColor(...rgb(GREY)); doc.setFontSize(7);
-      doc.text(fmt(t), left - 2, yy(t) + 1, { align: "right" });
-    });
-    if (lo < 0) { doc.setDrawColor(...rgb("9A9A9A")); doc.line(left, yy(0), right, yy(0)); }
-    const band = (right - left) / cats.length;
-    cats.forEach((c, i) => { doc.setTextColor(...rgb(GREY)); doc.setFontSize(7); doc.text(c, left + band * (i + 0.5), bottom + 4, { align: "center" }); });
-    if (kind === "bar") {
-      const bw = (band * 0.62) / series.length;
-      series.forEach((s, k) => s.values.forEach((v, i) => {
-        if (!isNum(v)) return;
-        const bx = left + band * i + band * 0.19 + k * bw, y0 = yy(0), y1 = yy(v);
-        doc.setFillColor(...rgb(SERIES[k]));
-        doc.rect(bx, Math.min(y0, y1), bw * 0.9, Math.abs(y1 - y0), "F");
-      }));
-    } else {
-      series.forEach((s, k) => {
-        doc.setDrawColor(...rgb(SERIES[k])); doc.setLineWidth(0.6);
-        let prev = null;
-        s.values.forEach((v, i) => {
-          if (!isNum(v)) { prev = null; return; }
-          const px = left + band * (i + 0.5), py = yy(v);
-          if (prev) doc.line(prev[0], prev[1], px, py);
-          prev = [px, py];
-        });
-        s.values.forEach((v, i) => { if (isNum(v)) { doc.setFillColor(...rgb(SERIES[k])); doc.circle(left + band * (i + 0.5), yy(v), 0.9, "F"); } });
-        const li = s.values.map(isNum).lastIndexOf(true);
-        if (li >= 0) { doc.setTextColor(...rgb(SERIES[k])); doc.setFontSize(7); doc.setFont("helvetica", "bold");
-          doc.text(fmt(s.values[li], true), left + band * (li + 0.5) + 2, yy(s.values[li]) - 1.5 + k * 3.2); doc.setFont("helvetica", "normal"); }
-      });
-    }
-  }
-
-  function buildPdf(result, { jsPDF, company, files = [], valuation }) {
-    const doc = new jsPDF({ unit: "mm", format: "a4" });
-    const c = context(result), obs = observations(c), q = quality(result), Y = c.years;
-    const W = 210, M = 16;
-    let pageNo = 1;
-    const footer = () => {
-      doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); doc.setTextColor(...rgb(GREY));
-      doc.text(pdfTxt(`${company} · ${Y[0]}–${c.y1} · ${cap1(c.basis)} · Rs crore · Review: ${q.pending.length ? "paused" : "approved"}`), M, 289);
-      doc.text(`${pageNo}`, W - M, 289, { align: "right" });
-    };
-    const newPage = () => { footer(); doc.addPage(); pageNo++; doc.setDrawColor(...rgb(INK)); doc.setLineWidth(1.2); doc.line(M, 12, W - M, 12); };
-    const h2 = (t, y) => { doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.setTextColor(...rgb(INK)); doc.text(pdfTxt(t), M, y); };
-    const para = (t, y, size = 9.5, color = INK, width = W - 2 * M) => {
-      doc.setFont("helvetica", "normal"); doc.setFontSize(size); doc.setTextColor(...rgb(color));
-      const lines = doc.splitTextToSize(pdfTxt(t), width);
-      doc.text(lines, M, y);
-      return y + lines.length * size * 0.42;
-    };
-    const bullets = (items, y) => { for (const t of items) { doc.setFillColor(...rgb(RED)); doc.rect(M, y - 2.2, 1.6, 1.6, "F");
-      doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); doc.setTextColor(...rgb(INK));
-      const l = doc.splitTextToSize(pdfTxt(t), W - 2 * M - 5); doc.text(l, M + 5, y); y += l.length * 4.1 + 1.6; } return y; };
-    const auto = (opts) => doc.autoTable({ theme: "plain", margin: { left: M, right: M }, styles: { font: "helvetica", fontSize: 7.8, cellPadding: 1.2, textColor: rgb(INK) },
-      headStyles: { fontStyle: "bold", textColor: rgb(GREY), lineWidth: { bottom: 0.3 }, lineColor: rgb(INK) },
-      bodyStyles: { lineWidth: { bottom: 0.1 }, lineColor: rgb(RULE) }, ...opts });
-
-    // page 1: summary
-    doc.setDrawColor(...rgb(INK)); doc.setLineWidth(1.6); doc.line(M, 12, W - M, 12);
-    doc.setFont("helvetica", "bold"); doc.setFontSize(24); doc.setTextColor(...rgb(INK)); doc.text(pdfTxt(company), M, 26);
-    doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); doc.setTextColor(...rgb(GREY));
-    doc.text(pdfTxt(`Historical financial analysis, ${Y[0]}–${c.y1} · ${cap1(c.basis)} statements · prepared ${new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`), M, 32);
-    const K = kpis(c), kw = (W - 2 * M) / 4;
-    K.forEach(([l, v, d], i) => {
-      const x = M + i * kw;
-      doc.setFont("helvetica", "bold"); doc.setFontSize(19); doc.setTextColor(...rgb(i === 0 ? RED : INK)); doc.text(pdfTxt(v), x, 46);
-      doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(...rgb(INK)); doc.text(pdfTxt(l), x, 52);
-      doc.setFontSize(7.5); doc.setTextColor(...rgb(GREY)); doc.text(pdfTxt(d), x, 56.5);
-    });
-    doc.setDrawColor(...rgb(RULE)); doc.setLineWidth(0.3); doc.line(M, 62, W - M, 62);
-    h2("Key observations", 71);
-    let y = bullets([...obs.growth, ...obs.margins, ...obs.returns, ...obs.cash, ...obs.balance], 79);
-    y = para(`Data quality: ${q.values.toLocaleString("en-IN")} values extracted from ${q.pages} statement pages; ${q.passed} of ${q.checks} accounting checks passed, ${q.errors} failed. Review status: ${q.status}.`, y + 2, 8, GREY);
-    pdfChart(doc, { x: M, y: y + 8, w: W - 2 * M, h: 70, title: "Revenue and EBITDA (Rs crore)", cats: Y, kind: "bar",
-      series: [{ name: "Revenue", values: Y.map((yy) => gv(c, "revenue_from_operations", yy)) }, { name: "EBITDA", values: Y.map((yy) => gv(c, "d_ebitda", yy)) }],
-      fmt: (v) => nIN0.format(v) });
-
-    // page 2: charts
-    newPage();
-    h2("Performance", 22);
-    const pctF = (v, end) => `${(v * 100).toFixed(end ? 1 : 0)}%`;
-    pdfChart(doc, { x: M, y: 32, w: W - 2 * M, h: 76, title: "Margins", cats: Y, kind: "line", fmt: pctF,
-      series: ["EBITDA margin", "EBIT margin", "PAT margin"].map((n) => ({ name: n, values: Y.map((yy) => rv(c, n, yy)) })) });
-    pdfChart(doc, { x: M, y: 118, w: W - 2 * M, h: 76, title: "Returns on capital", cats: Y, kind: "line", fmt: pctF,
-      series: ["ROE", "ROCE (pre-tax)"].map((n) => ({ name: n, values: Y.map((yy) => rv(c, n, yy)) })) });
-    pdfChart(doc, { x: M, y: 204, w: W - 2 * M, h: 76, title: "Cash generation (Rs crore)", cats: Y, kind: "bar", fmt: (v) => nIN0.format(v),
-      series: [{ name: "Operating cash flow", values: Y.map((yy) => gv(c, "cash_from_operations", yy)) }, { name: "FCF after leases", values: Y.map((yy) => gv(c, "d_fcf_post_lease", yy)) }] });
-
-    // page 3: quality scorecard
-    newPage();
-    h2("Earnings quality and red flags", 22);
-    const qc = result.quality.reduce((a, x) => ((a[x.status] = (a[x.status] || 0) + 1), a), {});
-    para(`${qc.pass || 0} pass · ${qc.watch || 0} watch · ${qc.flag || 0} flag. Thresholds come from the decision rules and can be changed in the app.`, 29, 9, GREY);
-    auto({ startY: 34, head: [["Check", "Status", "Value", "What it measures"]],
-      body: result.quality.map((x) => [x.title, x.status.toUpperCase(), pdfTxt(x.value), pdfTxt(x.detail)]),
-      columnStyles: { 0: { cellWidth: 42, fontStyle: "bold" }, 1: { cellWidth: 18 }, 2: { cellWidth: 38 } },
-      didParseCell: (d) => { if (d.section === "body" && d.column.index === 1) { const s = d.cell.raw; d.cell.styles.textColor = rgb(s === "FLAG" ? RED : s === "WATCH" ? "9A6700" : s === "PASS" ? "0B7A50" : GREY); d.cell.styles.fontStyle = "bold"; } } });
-
-    // valuation
-    const vsum = valuationSummary(result, valuation);
-    if (vsum && vsum.base.ok) {
-      let vy = doc.lastAutoTable.finalY + 12;
-      if (vy > 200) { newPage(); vy = 22; }
-      h2("Illustrative valuation", vy);
-      para("A discounted cash flow calculator using the assumptions below. It is not a recommendation; change the assumptions in the app or the Excel workbook.", vy + 6, 8.5, GREY);
-      const a = vsum.a;
-      auto({ startY: vy + 11, tableWidth: 84, head: [["Assumption", "Value"]], body: [
-        ["Revenue growth (per year)", pc(a.growth)], ["Operating cash margin after leases", pc(a.opMargin)], ["Capex (% revenue)", pc(a.capexPct)],
-        ["Tax rate", pc(a.taxRate)], ["Discount rate", pc(a.wacc)], ["Terminal growth", pc(a.terminalGrowth)],
-        ["Net cash excl. leases (Rs cr)", cr(a.netCash)], ["Shares (crore)", isNum(a.shares) ? a.shares.toFixed(3) : "–"]], columnStyles: { 1: { halign: "right" } } });
-      const left = doc.lastAutoTable.finalY;
-      auto({ startY: vy + 11, margin: { left: M + 92, right: M }, head: [["Result", "Rs"]], body: [
-        ["Enterprise value (cr)", cr(vsum.base.ev)], ["Equity value (cr)", cr(vsum.base.equity)], ["Value per share", cr(vsum.base.perShare)],
-        ...vsum.sc.map(([s, v]) => [`${cap1(s)} case per share`, cr(v)]),
-        ["Terminal value share of EV", pc(vsum.base.tvShare)],
-        ...(isNum(a.price) ? [["Current price", cr(a.price)], ["Implied growth at that price", pc(vsum.implied)]] : [])],
-      columnStyles: { 1: { halign: "right" } } });
-      vy = Math.max(left, doc.lastAutoTable.finalY) + 8;
-      if (vy > 230) { newPage(); vy = 22; }
-      doc.setFont("helvetica", "bold"); doc.setFontSize(9); doc.setTextColor(...rgb(INK));
-      doc.text("Value per share: discount rate (rows) by terminal growth (columns)", M, vy);
-      auto({ startY: vy + 3, head: [["", ...vsum.sens.gs.map((g) => pc(g))]],
-        body: vsum.sens.grid.map((row, i) => [pc(vsum.sens.waccs[i]), ...row.map((v) => cr(v))]),
-        columnStyles: { 0: { fontStyle: "bold" } },
-        didParseCell: (d) => { if (d.section === "body" && d.row.index === 2 && d.column.index === 3) { d.cell.styles.fillColor = rgb("F3F3F1"); d.cell.styles.fontStyle = "bold"; } if (d.column.index > 0) d.cell.styles.halign = "right"; } });
-    }
-
-    // statements
-    newPage();
-    h2("Financial statements (Rs crore)", 22);
-    let sy = 28;
-    for (const [sec, list] of Object.entries(STATEMENT_ROWS)) {
-      const body = list.filter(([, k]) => c.P.rows[k] && k !== "eps_basic_diluted").map(([l, k]) => [pdfTxt(l), ...Y.map((yy) => cr(c.P.rows[k][yy]))]);
-      if (sy > 230) { newPage(); sy = 22; }
-      doc.setFont("helvetica", "bold"); doc.setFontSize(8.5); doc.setTextColor(...rgb(GREY)); doc.text(pdfTxt(sec), M, sy);
-      auto({ startY: sy + 2, head: [["", ...Y]], body, columnStyles: { 0: { cellWidth: 62 } },
-        didParseCell: (d) => { if (d.column.index > 0) d.cell.styles.halign = "right"; } });
-      sy = doc.lastAutoTable.finalY + 8;
-    }
-    newPage();
-    h2("Ratios", 22);
-    auto({ startY: 26, head: [["", ...Y]], body: ER.RATIO_DEFS.map(([n, kind]) => [n, ...Y.map((yy) => fmtRatio(n, rv(c, n, yy), kind))]),
-      columnStyles: { 0: { cellWidth: 62 } }, didParseCell: (d) => { if (d.column.index > 0) d.cell.styles.halign = "right"; } });
-
-    // data quality and method
-    let dy = doc.lastAutoTable.finalY + 12;
-    if (dy > 200) { newPage(); dy = 22; }
-    h2("Data quality and review", dy);
-    dy = para(`Sources: ${files.join(", ")}. Every figure is traceable to its PDF page in the Excel workbook (Source_Log sheet and cell notes).`, dy + 7, 9);
-    auto({ startY: dy + 2, head: [["Review item", "Decision", "Status", "Reasoning"]],
-      body: result.items.map((i) => [pdfTxt(i.item), pdfTxt(i.decision || "–"), i.status, pdfTxt(i.note)]),
-      columnStyles: { 0: { cellWidth: 40 }, 1: { cellWidth: 22 }, 2: { cellWidth: 22 } } });
-    dy = doc.lastAutoTable.finalY + 10;
-    if (dy > 240) { newPage(); dy = 22; }
-    h2("Method and limitations", dy);
-    bullets([
-      "Figures are extracted automatically from the annual report PDFs and converted from the printed unit to Rs crore. Each year uses its own annual report; restated comparatives are flagged, not substituted.",
-      "Checks: balance sheet totals, cash reconciliation, cash flow subtotals, PBT and PAT build-up and cross-statement ties.",
-      "EBITDA is before exceptional items and after Ind AS 116 (lease costs in depreciation and finance costs).",
-      "The valuation is an illustrative calculator driven by the reader's assumptions. This pack contains no buy or sell recommendation.",
-    ], dy + 8);
-    footer();
-    return doc.output("arraybuffer");
-  }
-
-  // ---------------------------------------------------------------- PowerPoint (16:9, native charts)
-  async function buildPptx(result, { PptxGenJS, JSZip, company, files = [], valuation, outputType = "arraybuffer" }) {
-    const pres = new PptxGenJS();
-    pres.layout = "LAYOUT_WIDE"; // 13.33 x 7.5 in
-    pres.author = "Equity Research Desk";
-    pres.title = `${company} historical analysis`;
-    const c = context(result), obs = observations(c), q = quality(result), Y = c.years;
-    const FONT = "Arial", M = 0.6, W = 13.333;
-    const foot = `${company} · Historical analysis ${c.y0}–${c.y1} · ${cap1(c.basis)} · ₹ crore`;
-    let n = 0;
-    const T = (s, text, o) => s.addText(text, { fontFace: FONT, color: INK, margin: 0, isTextBox: true, valign: "top", ...o });
-    const slide = (dark) => {
-      n++;
-      const s = pres.addSlide();
-      s.background = { color: dark ? INK : "FFFFFF" };
-      if (!dark) {
-        s.addShape(pres.shapes.LINE, { x: M, y: 0.42, w: W - 2 * M, h: 0, line: { color: INK, width: 3 } });
-        T(s, foot, { x: M, y: 7.0, w: 10, h: 0.3, fontSize: 10, color: GREY });
-        T(s, String(n), { x: W - M - 1, y: 7.0, w: 1, h: 0.3, fontSize: 10, color: GREY, align: "right" });
-      }
-      return s;
-    };
-    const title = (s, text) => T(s, text, { x: M, y: 0.58, w: W - 2 * M, h: 1.1, fontSize: 28, bold: true });
-    const bullets = (s, items, o) => s.addText(items.map((t, i) => ({ text: t, options: { bullet: true, breakLine: i < items.length - 1, paraSpaceAfter: 10 } })),
-      { fontFace: FONT, fontSize: 15, color: INK, valign: "top", margin: 0, isTextBox: true, ...o });
-    const chartOpts = (o) => ({
-      fontFace: FONT, catAxisLabelColor: GREY, valAxisLabelColor: GREY, catAxisLabelFontSize: 11, valAxisLabelFontSize: 11,
-      valGridLine: { color: "E6E6E6", size: 0.5 }, catGridLine: { style: "none" }, catAxisLineShow: true, valAxisLineShow: false,
-      showLegend: true, legendPos: "t", legendFontSize: 11, legendColor: INK, showTitle: false, ...o,
-    });
-
-    // 1 title
-    let s = slide(true);
-    T(s, company, { x: M, y: 2.0, w: 12, h: 1.3, fontSize: 48, bold: true, color: "FFFFFF" });
-    T(s, `Historical financial analysis, ${c.y0}–${c.y1}`, { x: M, y: 3.35, w: 12, h: 0.6, fontSize: 22, color: "FFFFFF" });
-    T(s, `${cap1(c.basis)} statements · ₹ crore · prepared ${new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}`,
-      { x: M, y: 4.05, w: 12, h: 0.5, fontSize: 14, color: "BBBBBB" });
-    T(s, `Review: ${q.status}`, { x: M, y: 5.4, w: 8, h: 0.5, fontSize: 14, bold: true, color: q.pending.length ? "FF6B7F" : "7FE0B8" });
-    s.addNotes("Generated automatically from the annual report PDFs. Historical analysis with an illustrative valuation; no buy or sell recommendation.");
-
-    // 2 at a glance
-    s = slide();
-    title(s, `${company} at a glance, ${c.y1}`);
-    const K = kpis(c), kw = (W - 2 * M) / 4;
-    K.forEach(([l, v, d], i) => {
-      const x = M + i * kw;
-      T(s, v, { x, y: 1.9, w: kw - 0.2, h: 0.9, fontSize: 36, bold: true, color: i === 0 ? RED : INK });
-      T(s, l, { x, y: 2.85, w: kw - 0.2, h: 0.4, fontSize: 14 });
-      T(s, d, { x, y: 3.25, w: kw - 0.2, h: 0.4, fontSize: 12, color: GREY });
-    });
-    bullets(s, [obs.growth[0], obs.margins[0], obs.balance[0]], { x: M, y: 4.3, w: W - 2 * M, h: 2.3 });
-
-    // 3 growth
-    s = slide();
-    title(s, `Revenue compounded at ${pc(obs.cagr)} a year from ${c.y0} to ${c.y1}`);
-    s.addChart(pres.charts.BAR, [
-      { name: "Revenue (₹ cr)", labels: Y, values: Y.map((y) => +gv(c, "revenue_from_operations", y).toFixed(1)) },
-      { name: "EBITDA (₹ cr)", labels: Y, values: Y.map((y) => +gv(c, "d_ebitda", y).toFixed(1)) },
-    ], chartOpts({ x: M, y: 1.8, w: 8.3, h: 4.95, barDir: "col", barGapWidthPct: 60, chartColors: [SERIES[0], SERIES[1]],
-      showValue: true, dataLabelPosition: "outEnd", dataLabelFormatCode: "#,##0", dataLabelFontSize: 10, dataLabelColor: GREY, valAxisLabelFormatCode: "#,##0" }));
-    s.addShape(pres.shapes.RECTANGLE, { x: 9.3, y: 1.9, w: 3.43, h: 3.4, fill: { color: TINT }, line: { color: TINT } });
-    bullets(s, obs.growth, { x: 9.55, y: 2.15, w: 2.95, h: 3.0, fontSize: 15 });
-
-    // 4 margins
-    s = slide();
-    const em = Y.map((y) => rv(c, "EBITDA margin", y));
-    const pk = em.reduce((a, v, i) => (isNum(v) && (a < 0 || v > em[a]) ? i : a), -1);
-    title(s, `EBITDA margin was ${pc(em[em.length - 1])} in ${c.y1}, against a peak of ${pc(em[pk])} in ${Y[pk]}`);
-    s.addChart(pres.charts.LINE, ["EBITDA margin", "EBIT margin", "PAT margin"].map((nm) => ({ name: nm, labels: Y, values: Y.map((y) => +(rv(c, nm, y) || 0).toFixed(4)) })),
-      chartOpts({ x: M, y: 1.8, w: 8.3, h: 4.95, chartColors: SERIES, lineSize: 2, lineDataSymbol: "circle", lineDataSymbolSize: 7, valAxisLabelFormatCode: "0%" }));
-    s.addShape(pres.shapes.RECTANGLE, { x: 9.3, y: 1.9, w: 3.43, h: 3.4, fill: { color: TINT }, line: { color: TINT } });
-    bullets(s, [...obs.margins, `Effective tax rate ${pc(rv(c, "Effective tax rate", c.y1))} in ${c.y1}.`], { x: 9.55, y: 2.15, w: 2.95, h: 3.0, fontSize: 15 });
-
-    // 5 returns and cash
-    s = slide();
-    title(s, `Returns on capital and cash generation, ${c.y0}–${c.y1}`);
-    const half = (W - 2 * M - 0.4) / 2;
-    const rY = Y.filter((y) => isNum(rv(c, "ROE", y)));
-    s.addChart(pres.charts.LINE, ["ROE", "ROCE (pre-tax)"].map((nm) => ({ name: nm, labels: rY, values: rY.map((y) => +(rv(c, nm, y) || 0).toFixed(4)) })),
-      chartOpts({ x: M, y: 1.75, w: half, h: 4.0, chartColors: SERIES, lineSize: 2, lineDataSymbol: "circle", lineDataSymbolSize: 7, valAxisLabelFormatCode: "0%" }));
-    s.addChart(pres.charts.BAR, [
-      { name: "Operating cash flow", labels: Y, values: Y.map((y) => +gv(c, "cash_from_operations", y).toFixed(1)) },
-      { name: "FCF after leases", labels: Y, values: Y.map((y) => +gv(c, "d_fcf_post_lease", y).toFixed(1)) },
-    ], chartOpts({ x: M + half + 0.4, y: 1.75, w: half, h: 4.0, barDir: "col", barGapWidthPct: 60, chartColors: [SERIES[0], SERIES[1]],
-      valAxisLabelFormatCode: "#,##0", catAxisLabelPos: "low" }));
-    T(s, obs.returns.join(" "), { x: M, y: 5.95, w: half, h: 0.9, fontSize: 13 });
-    T(s, obs.cash[0] || "", { x: M + half + 0.4, y: 5.95, w: half, h: 0.9, fontSize: 13 });
-
-    // 6 quality
-    s = slide();
-    const qc = result.quality.reduce((a, x) => ((a[x.status] = (a[x.status] || 0) + 1), a), {});
-    title(s, `Quality scorecard: ${qc.pass || 0} pass, ${qc.watch || 0} watch, ${qc.flag || 0} flag`);
-    const sc = { pass: "0B7A50", watch: "9A6700", flag: RED, na: GREY };
-    const qrows = [[{ text: "Check", options: { bold: true, color: "FFFFFF", fill: { color: INK } } }, { text: "Status", options: { bold: true, color: "FFFFFF", fill: { color: INK } } },
-      { text: "Value", options: { bold: true, color: "FFFFFF", fill: { color: INK } } }, { text: "What it measures", options: { bold: true, color: "FFFFFF", fill: { color: INK } } }],
-    ...result.quality.map((x) => [x.title, { text: x.status.toUpperCase(), options: { bold: true, color: sc[x.status] } }, x.value, x.detail])];
-    s.addTable(qrows, { x: M, y: 1.75, w: W - 2 * M, colW: [2.6, 1.1, 2.6, 5.83], fontFace: FONT, fontSize: 11, color: INK,
-      border: { type: "solid", color: RULE, pt: 0.5 }, rowH: 0.36, margin: 0.05 });
-
-    // 7 valuation
-    const vsum = valuationSummary(result, valuation);
-    if (vsum && vsum.base.ok && isNum(vsum.base.perShare)) {
-      s = slide();
-      title(s, `Illustrative value of ₹${cr(vsum.base.perShare)} per share on the base assumptions`);
-      s.addChart(pres.charts.BAR, [{ name: "Value per share (₹)", labels: vsum.sc.map(([k]) => cap1(k)), values: vsum.sc.map(([, v]) => +(v || 0).toFixed(0)) }],
-        chartOpts({ x: M, y: 1.85, w: 6.2, h: 4.3, barDir: "col", barGapWidthPct: 80, chartColors: [SERIES[1]], showLegend: false,
-          showValue: true, dataLabelPosition: "outEnd", dataLabelFormatCode: "#,##0", dataLabelFontSize: 12, dataLabelColor: INK, valAxisLabelFormatCode: "#,##0" }));
-      const a = vsum.a;
-      const vr = [["Revenue growth", pc(a.growth)], ["Cash margin after leases", pc(a.opMargin)], ["Capex / revenue", pc(a.capexPct)],
-        ["Tax rate", pc(a.taxRate)], ["Discount rate", pc(a.wacc)], ["Terminal growth", pc(a.terminalGrowth)],
-        ["Enterprise value", `₹${cr(vsum.base.ev)} cr`], ["Terminal value share", pc(vsum.base.tvShare)]];
-      if (isNum(a.price)) vr.push(["Price used", `₹${cr(a.price)}`], ["Growth implied by price", pc(vsum.implied)]);
-      s.addTable(vr.map(([k, v]) => [k, { text: v, options: { align: "right", bold: true } }]), { x: 7.3, y: 1.9, w: 5.43, colW: [3.3, 2.13],
-        fontFace: FONT, fontSize: 13, color: INK, border: { type: "solid", color: RULE, pt: 0.5 }, rowH: 0.4 });
-      T(s, "Bear, base and bull change growth, margin and discount rate together. A calculator driven by your assumptions, not a recommendation.",
-        { x: M, y: 6.25, w: W - 2 * M, h: 0.5, fontSize: 12, color: GREY });
-    }
-
-    // 8 balance sheet
-    s = slide();
-    const nd = rv(c, "Net debt excl. leases", c.y1);
-    title(s, isNum(nd) && nd < 0 ? `Net cash of ₹${cr(-nd)} cr before leases in ${c.y1}` : `Net debt of ₹${cr(nd)} cr before leases in ${c.y1}`);
-    const bt = [["Total equity", "d_total_equity"], ["Borrowings", "d_borrowings"], ["Lease liabilities", "d_lease_liabilities"], ["Cash + liquid investments", "d_cash_and_liquid_investments"]];
-    const hdr = (t, al) => ({ text: t, options: { bold: true, color: "FFFFFF", fill: { color: INK }, align: al || "right" } });
-    const brows = [[hdr("", "left"), ...Y.map((y) => hdr(y))],
-      ...bt.map(([l, k]) => [l, ...Y.map((y) => ({ text: cr(gv(c, k, y)), options: { align: "right" } }))]),
-      ["Net debt incl. leases", ...Y.map((y) => ({ text: cr(rv(c, "Net debt incl. leases", y)), options: { align: "right", bold: true } }))],
-      ["Net debt incl. leases / EBITDA", ...Y.map((y) => ({ text: xx(rv(c, "Net debt incl. leases / EBITDA", y)), options: { align: "right" } }))]];
-    s.addTable(brows, { x: M, y: 1.85, w: 8.4, colW: [2.7, ...Y.map(() => 5.7 / Y.length)], fontFace: FONT, fontSize: 13, color: INK,
-      border: { type: "solid", color: RULE, pt: 0.5 }, rowH: 0.42 });
-    s.addShape(pres.shapes.RECTANGLE, { x: 9.3, y: 1.85, w: 3.43, h: 3.4, fill: { color: TINT }, line: { color: TINT } });
-    bullets(s, obs.balance, { x: 9.55, y: 2.1, w: 2.95, h: 3.0, fontSize: 15 });
-
-    // 9 data quality
-    s = slide();
-    title(s, `${q.passed} of ${q.checks} accounting checks passed; every figure is traceable to its page`);
-    const stats = [[q.values.toLocaleString("en-IN"), "values extracted"], [String(q.pages), "statement pages read"], [`${q.passed}/${q.checks}`, "checks passed"],
-      [String(q.pending.length), "review items pending"]];
-    stats.forEach(([v, l], i) => {
-      const x = M + i * kw;
-      T(s, v, { x, y: 1.95, w: kw - 0.2, h: 0.9, fontSize: 36, bold: true, color: i === 3 && q.pending.length ? RED : INK });
-      T(s, l, { x, y: 2.85, w: kw - 0.2, h: 0.4, fontSize: 14 });
-    });
-    T(s, "Decisions", { x: M, y: 3.6, w: 6, h: 0.4, fontSize: 16, bold: true });
-    const it = result.items.slice(0, 7).map((i) => `${i.item}: ${i.decision || i.status}`);
-    if (result.items.length > 7) it.push(`and ${result.items.length - 7} more in the Excel Review sheet`);
-    bullets(s, it, { x: M, y: 4.05, w: W - 2 * M, h: 2.75, fontSize: 13 });
-
-    // 10 method
-    s = slide(true);
-    T(s, "Method and limitations", { x: M, y: 0.6, w: W - 2 * M, h: 0.9, fontSize: 32, bold: true, color: "FFFFFF" });
-    bullets(s, [
-      `Source: ${files.join(", ")}. Statements located and extracted automatically, with page references.`,
-      "Each year uses its own annual report; restated comparatives are flagged for review, not substituted.",
-      "Checks: balance sheet totals, cash reconciliation, cash flow subtotals, PBT and PAT build-up, cross-statement ties.",
-      "EBITDA is before exceptional items and after Ind AS 116 (lease costs in depreciation and finance costs).",
-      "Valuation is an illustrative calculator driven by the user's assumptions. No buy or sell recommendation.",
-    ], { x: M, y: 1.8, w: 11.5, h: 4.8, fontSize: 17, color: "FFFFFF" });
-
-    const raw = await pres.write({ outputType: "arraybuffer" });
-    const Z = JSZip || root.JSZip;
-    const buf = Z ? await repackZip(raw, Z) : raw; // drop folder entries some cloud services reject
-    return outputType === "nodebuffer" && typeof Buffer !== "undefined" ? Buffer.from(buf) : buf;
-  }
-
-  /** Re-zip without directory entries (PptxGenJS writes them; some cloud viewers refuse such files). */
-  async function repackZip(buf, Z, mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation") {
-    const src = await Z.loadAsync(buf), out = new Z();
-    const names = Object.keys(src.files).filter((n) => !src.files[n].dir);
-    for (const n of names) out.file(n, await src.files[n].async("uint8array"), { createFolders: false });
-    return out.generateAsync({ type: "arraybuffer", compression: "DEFLATE", mimeType });
-  }
-
-  const ERX = { buildExcel, buildPdf, buildPptx, repackZip, context, kpis, observations, quality, valuationSummary, STATEMENT_ROWS, goldSample, SERIES };
+  const ERX = { buildExcel, repackZip, context, kpis, observations, quality, valuationPack, howSet, takeaways, STATEMENT_ROWS, SERIES, C, F, gv, rv };
   root.ERX = ERX;
   if (typeof module !== "undefined" && module.exports) module.exports = ERX;
 })(typeof window !== "undefined" ? window : globalThis);

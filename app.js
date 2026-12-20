@@ -26,10 +26,10 @@
     quality: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4", valuation: "M3 17l6-6 4 4 8-8M14 7h7v7",
     decisions: "M10 6h11M10 12h11M10 18h11M3 6l1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17", export: "M12 3v12M7 10l5 5 5-5M4 21h16",
     check: "M5 12l4 4 10-10", alert: "M12 7v6M12 17v.5", x: "M6 6l12 12M18 6L6 18", up: "M12 19V5M6 11l6-6 6 6", down: "M12 5v14M6 13l6 6 6-6",
-    info: "M12 11v6M12 7v.5", chev: "M6 9l6 6 6-6", pen: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4", minus: "M5 12h14", doc: "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6",
+    info: "M12 11v6M12 7v.5", market: "M3 20h18M6 16v-3M10 16V9M14 16v-5M18 16V6", link: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5", chev: "M6 9l6 6 6-6", pen: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4", minus: "M5 12h14", doc: "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6",
   };
   const ic = (k, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[k]}"/></svg>`;
-  const VIEWS = [["overview", "Overview"], ["statements", "Statements"], ["quality", "Quality"], ["valuation", "Valuation"], ["decisions", "Decisions"], ["export", "Download"]];
+  const VIEWS = [["overview", "Overview"], ["statements", "Statements"], ["quality", "Quality"], ["market", "Market"], ["valuation", "Valuation"], ["decisions", "Decisions"], ["export", "Download"]];
   const VIEW_IDS = VIEWS.map(([v]) => v);
 
   // ------------------------------------------------------------ state
@@ -67,6 +67,17 @@
     });
     return loaded[path];
   }
+  function loadLocal(path) {
+    const key = "local:" + path;
+    if (!loaded[key]) loaded[key] = new Promise((res, rej) => {
+      const sc = document.createElement("script");
+      sc.src = path;
+      sc.onload = res;
+      sc.onerror = () => { delete loaded[key]; rej(new Error(`Could not load ${path}`)); };
+      document.head.appendChild(sc);
+    });
+    return loaded[key];
+  }
   let toastT;
   function toast(msg, ms = 4000) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(toastT); toastT = setTimeout(() => (t.style.display = "none"), ms); }
 
@@ -97,8 +108,9 @@
     state.result = result;
     Object.assign(state, meta);
     state.basis = result.basis;
-    state.valBase = result.valuation ? { ...result.valuation } : null;
-    state.val = result.valuation ? { ...result.valuation } : null;
+    state.valBase = result.valuation ? clone(result.valuation) : null;
+    state.val = result.valuation ? clone(result.valuation) : null;
+    if (state.val) loadMarket(state.val);
     state.scen = "base";
     state.valEdited = false;
     rendered.clear();
@@ -228,7 +240,8 @@
       let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(spec.title)}">`;
       for (const t of ticks) s += `<line x1="${padL}" x2="${W - padR}" y1="${y(t)}" y2="${y(t)}" style="stroke:var(--line)"/><text x="${padL - 8}" y="${y(t) + 4}" text-anchor="end" font-size="12" style="fill:var(--mute)">${esc(spec.fmt(t, true))}</text>`;
       if (lo < 0) s += `<line x1="${padL}" x2="${W - padR}" y1="${y(0)}" y2="${y(0)}" style="stroke:var(--mute)"/>`;
-      cats.forEach((c, i) => { s += `<text x="${padL + band * (i + 0.5)}" y="${H - 5}" text-anchor="middle" font-size="12" style="fill:var(--mute)">${esc(c.replace("FY20", "FY"))}</text>`; });
+      const every = band < 34 ? 2 : 1;
+      cats.forEach((c, i) => { if (i % every) return; s += `<text x="${padL + band * (i + 0.5)}" y="${H - 5}" text-anchor="middle" font-size="12" style="fill:var(--mute)">${esc(c.replace("FY20", "FY"))}</text>`; });
       if (spec.type === "bar") {
         const k = spec.series.length, inner = band * 0.72, bw = inner / k;
         spec.series.forEach((ser, j) => ser.values.forEach((v, i) => {
@@ -317,7 +330,7 @@
     if (!rendered.has("head")) { renderHead(); rendered.add("head"); }
     if (rendered.has(v)) return;
     rendered.add(v);
-    ({ overview: renderOverview, statements: renderStatements, quality: renderQuality, valuation: renderValuation, decisions: renderDecisions, export: renderExport })[v]();
+    ({ overview: renderOverview, statements: renderStatements, quality: renderQuality, market: renderMarket, valuation: renderValuation, decisions: renderDecisions, export: renderExport })[v]();
   }
   const rerender = (v) => { rendered.delete(v); if (state.view === v) renderView(); };
 
@@ -344,6 +357,14 @@
     chart($("chReturns"), { title: "Returns", type: "line", cats: Y, fmt: fmtPct, series: [["ROE", "ROE"], ["ROCE (pre-tax)", "ROCE"]].map(([k, nm]) => ({ name: nm, values: Y.map((y) => rv(c, k, y)) })) });
     chart($("chCash"), { title: "Cash flow, ₹ crore", type: "bar", cats: Y, fmt: fmtCr,
       series: [{ name: "From operations", values: Y.map((y) => gv(c, "cash_from_operations", y)) }, { name: "Free, after leases", values: Y.map((y) => gv(c, "d_fcf_post_lease", y)) }] });
+
+    const vs = $("vstrip"), vres = state.val ? ER.runValuation(state.val) : null;
+    if (vres && isNum(vres.weighted)) {
+      vs.hidden = false;
+      const u = vres.weightedUpside;
+      vs.innerHTML = `<span class="k">${ic("valuation")}DCF value</span><b>₹${esc(cr(vres.low))}–₹${esc(cr(vres.high))}</b><span class="w">weighted <b>₹${esc(cr(vres.weighted))}</b></span>`
+        + (vres.price ? `<span class="delta ${u >= 0 ? "good" : "bad"}">${ic(u >= 0 ? "up" : "down")}${esc(pc(Math.abs(u), 0))} vs ₹${esc(cr(vres.price))}</span>` : `<span class="muted">no share price yet</span>`) + `<span class="go">Open ${ic("chev")}</span>`;
+    } else vs.hidden = true;
 
     const obs = ERX.observations(c);
     const em = Y.map((y) => [y, rv(c, "EBITDA margin", y)]).filter(([, v]) => isNum(v));
@@ -418,39 +439,155 @@
     }).join("");
   }
 
-  // ---------------- valuation
-  const VAL_FIELDS = [
-    ["growth", "Revenue growth", "%", "Default: revenue growth over the last three years"], ["opMargin", "Cash margin after leases", "%", "EBITDA minus lease payments, % of revenue"],
-    ["depPct", "Depreciation (owned)", "%", "D&A minus lease principal, % of revenue"], ["capexPct", "Capex", "%", "% of revenue"],
-    ["nwcPct", "Working capital", "%", "Receivables + inventory − payables, % of revenue"], ["taxRate", "Tax rate", "%", "Effective rate, 3-year average"],
-    ["wacc", "Discount rate", "%", "Placeholder: set your own"], ["terminalGrowth", "Terminal growth", "%", "Must be below the discount rate"],
-    ["netCash", "Net cash", "₹ cr", "Cash + liquid investments − borrowings"], ["shares", "Shares", "cr", "Profit ÷ EPS"], ["price", "Share price", "₹", "Optional: compare with today's price"],
-  ];
-  function renderValuation() {
-    const a = state.val;
-    if (!a) { $("valTop").innerHTML = '<p class="muted">Not enough data for a valuation.</p>'; return; }
-    $("scenSeg").innerHTML = ["bear", "base", "bull"].map((s) => `<button type="button" data-s="${s}" aria-pressed="${s === state.scen}">${cap1(s)}</button>`).join("");
-    $("valForm").innerHTML = VAL_FIELDS.map(([k, label, unit, help]) => {
-      const v = a[k], pct = unit === "%";
-      const shown = pct ? (isNum(v) ? +(v * 100).toFixed(2) : "") : isNum(v) ? +(+v).toFixed(unit === "cr" ? 4 : 2) : "";
-      return `<div class="fld" title="${esc(help)}"><label for="val-${k}">${esc(label)}</label><div class="in"><input id="val-${k}" data-k="${k}" data-pct="${pct}" type="number" inputmode="decimal" step="${pct ? "0.1" : "any"}" value="${esc(shown)}" placeholder="${k === "price" ? "optional" : ""}"><span class="u">${esc(unit)}</span></div></div>`;
-    }).join("");
-    renderValRes();
+  // ---------------- market
+  const MKEYS = ["rf", "erp", "beta", "credit_spread", "tax", "debt_weight", "nominal_gdp"];
+  const MK_LABEL = { rf: "Risk-free rate (10-year G-sec)", erp: "Equity risk premium", beta: "Beta", credit_spread: "Credit spread", tax: "Marginal tax rate", debt_weight: "Debt weight (no price)", nominal_gdp: "Long-run nominal GDP growth" };
+  const xx1 = (v) => (isNum(v) ? `${v.toFixed(1)}x` : "–");
+  const memoKey = () => `erd.market.v1:${state.company}`;
+  function saveMarket() {
+    if (!state.val) return;
+    const m = state.val.market, o = { price: m.price, price_date: m.price_date, low52: m.low52, high52: m.high52, entity: m.entity, peers: state.val.peers, over: {} };
+    for (const k of MKEYS) if (m[k] !== ER.RULES.MARKET[k].value) o.over[k] = m[k];
+    try { localStorage.setItem(memoKey(), JSON.stringify(o)); } catch (e) { /* storage unavailable */ }
   }
-  function renderValRes() {
-    const base = state.val, a = ER.scenario(base, state.scen, ER.RULES.VALUATION), d = ER.dcf(a);
-    if (!d.ok) { $("valTop").innerHTML = `<p class="err">${esc(d.errors.join(" "))}</p>`; return; }
-    const imp = isNum(base.price) ? ER.impliedGrowth(base, base.price) : NaN;
-    const sc = ["bear", "base", "bull"].map((s) => [s, ER.dcf(ER.scenario(base, s, ER.RULES.VALUATION)).perShare]);
-    $("valTop").innerHTML = `<div class="vhead"><div><div class="muted" style="font-weight:700">${esc(cap1(state.scen))} case · per share</div><div class="vbig">${isNum(d.perShare) ? "₹" + esc(cr(d.perShare)) : "–"}</div>
-      ${isNum(base.price) && isNum(d.upside) ? `<div class="vcmp"><span class="delta ${d.upside >= 0 ? "good" : "bad"}">${ic(d.upside >= 0 ? "up" : "down")}${esc(pc(Math.abs(d.upside)))} vs ₹${esc(cr(base.price))}</span></div>` : ""}</div></div>
-      <div class="kv"><div><b>₹${esc(cr(d.ev))} cr</b>Enterprise value</div><div><b>₹${esc(cr(d.equity))} cr</b>Equity value</div><div><b>${esc(pc(d.tvShare))}</b>From terminal value</div>
-      ${sc.map(([s, v]) => `<div><b>₹${esc(cr(v))}</b>${esc(cap1(s))}</div>`).join("")}</div>
-      ${isNum(base.price) ? `<div class="imp">At ₹${esc(cr(base.price))}, the market implies <b>${isNum(imp) ? esc(pc(imp)) : "more than 60%"}</b> revenue growth a year (you assume ${esc(pc(base.growth))}).</div>` : ""}`;
-    chart($("chFcf"), { title: "Free cash flow, ₹ crore", type: "bar", cats: d.rows.map((r) => r.year), height: 220, fmt: fmtCr,
-      series: [{ name: "Cash flow", values: d.rows.map((r) => r.fcff) }, { name: "Present value", values: d.rows.map((r) => r.pv) }] });
-    const sens = ER.sensitivity(a);
-    $("sens").innerHTML = `<thead><tr><th>Rate ↓ growth →</th>${sens.gs.map((g) => `<th>${esc(pc(g))}</th>`).join("")}</tr></thead><tbody>${sens.grid.map((row, i) => `<tr><td>${esc(pc(sens.waccs[i]))}</td>${row.map((v, j) => `<td class="${i === 2 && j === 2 ? "base" : ""}">${isNum(v) ? esc(cr(v)) : "–"}</td>`).join("")}</tr>`).join("")}</tbody>`;
+  function loadMarket(setup) {
+    let o = null;
+    try { o = JSON.parse(localStorage.getItem(memoKey()) || "null"); } catch (e) { o = null; }
+    if (!o || typeof o !== "object") return;
+    const m = setup.market;
+    for (const k of ["price", "low52", "high52"]) if (isNum(o[k]) && o[k] > 0) m[k] = o[k];
+    if (typeof o.price_date === "string") m.price_date = o.price_date.slice(0, 40);
+    if (["corporate", "bank", "insurer", "holding"].includes(o.entity)) m.entity = o.entity;
+    if (o.over && typeof o.over === "object") for (const k of MKEYS) if (isNum(o.over[k])) m[k] = o.over[k];
+    if (Array.isArray(o.peers)) setup.peers = o.peers.slice(0, 12).filter((x) => x && typeof x === "object")
+      .map((x) => ({ name: String(x.name || "").slice(0, 40), pe: isNum(x.pe) ? x.pe : null, ev_ebitda: isNum(x.ev_ebitda) ? x.ev_ebitda : null }));
+  }
+  const ensurePeers = () => { if (!state.val.peers || !state.val.peers.length) state.val.peers = [{ name: "", pe: null, ev_ebitda: null }, { name: "", pe: null, ev_ebitda: null }, { name: "", pe: null, ev_ebitda: null }]; };
+
+  function renderMarket() {
+    const s = state.val;
+    if (!s) { $("mkTiles").innerHTML = '<p class="muted">Not enough data for market measures.</p>'; return; }
+    const m = s.market, M = ER.RULES.MARKET;
+    $("mkAsOf").textContent = `Reference inputs · ${M.as_of}`;
+    $("mkPrice").value = isNum(m.price) ? m.price : "";
+    $("mkDate").value = m.price_date || "";
+    $("mkLow").value = isNum(m.low52) ? m.low52 : "";
+    $("mkHigh").value = isNum(m.high52) ? m.high52 : "";
+    $("mkEntity").value = m.entity || "corporate";
+    $("mkInputs").innerHTML = MKEYS.map((k) => {
+      const pct = k !== "beta", v = m[k];
+      return `<div class="mi"><label for="mk-${k}">${esc(MK_LABEL[k])}</label><div class="in"><input id="mk-${k}" data-mk="${k}" data-pct="${pct}" type="number" inputmode="decimal" step="${pct ? "0.05" : "0.05"}" value="${esc(pct ? +(v * 100).toFixed(3) : +v.toFixed(2))}">${pct ? '<span class="u">%</span>' : ""}</div>`
+        + `<span class="st" id="st-${k}"></span>${M[k].url ? `<a class="src" href="${esc(M[k].url)}" target="_blank" rel="noopener" title="${esc(M[k].source)}" aria-label="Source: ${esc(M[k].source)}">${ic("link")}</a>` : `<span class="src" title="${esc(M[k].source)}">${ic("info")}</span>`}</div>`;
+    }).join("");
+    ensurePeers();
+    renderPeers();
+    renderMarketDyn();
+  }
+  function renderPeers() {
+    const P = state.val.peers;
+    $("mkPeers").innerHTML = `<thead><tr><th>Peer</th><th>P/E</th><th>EV/EBITDA</th><th><span class="sr">Remove</span></th></tr></thead><tbody>${P.map((x, i) =>
+      `<tr><td><input data-pi="${i}" data-pk="name" value="${esc(x.name || "")}" placeholder="Company" maxlength="40" aria-label="Peer ${i + 1} name"></td>`
+      + `<td><input data-pi="${i}" data-pk="pe" type="number" inputmode="decimal" step="any" value="${isNum(x.pe) ? x.pe : ""}" aria-label="Peer ${i + 1} P/E"></td>`
+      + `<td><input data-pi="${i}" data-pk="ev_ebitda" type="number" inputmode="decimal" step="any" value="${isNum(x.ev_ebitda) ? x.ev_ebitda : ""}" aria-label="Peer ${i + 1} EV/EBITDA"></td>`
+      + `<td><button class="xbtn" type="button" data-prm="${i}" aria-label="Remove peer ${i + 1}">${ic("x")}</button></td></tr>`).join("")}</tbody>`;
+  }
+  function renderMarketDyn() {
+    const s = state.val, m = s.market, M = ER.RULES.MARKET, f = s.facts, res = ER.runValuation(s), mm = res.market;
+    const SHORT = { "Neutral default": "Default" };
+    for (const k of MKEYS) { const el = $(`st-${k}`); if (!el) continue; const you = Math.abs(m[k] - M[k].value) > 1e-12; el.textContent = you ? "Yours" : SHORT[M[k].status] || M[k].status; el.className = `st${you ? " you" : ""}`; el.title = M[k].source; }
+    const T = [["Market cap", mm ? `₹${cr(mm.mcap)} cr` : "", ""], ["Price / earnings", mm ? xx1(mm.pe) : "", `EPS ₹${isNum(f.eps) ? f.eps.toFixed(1) : "–"}`],
+      ["EV / EBITDA", mm ? xx1(mm.evEbitdaPost) : "", "Ind AS 116"], ["EV / cash EBITDA", mm ? xx1(mm.evEbitdaPre) : "", "after lease payments"],
+      ["Price / book", mm ? xx1(mm.pb) : "", ""], ["FCF yield", mm ? pc(mm.fcfYield) : "", mm ? `dividend ${pc(mm.divYield)}` : "after leases"]];
+    $("mkTiles").innerHTML = T.map(([l, v, n]) => `<div class="mt${v ? "" : " empty"}"><span class="l">${esc(l)}</span><b>${esc(v || "–")}</b><span class="n">${esc(n)}</span></div>`).join("");
+    const cc = res.cc;
+    $("mkWacc").innerHTML = `<div><b>${esc(pc(cc.ke, 2))}</b>Cost of equity</div><div><b>${esc(pc(cc.kdAT, 2))}</b>Debt, after tax</div><div><b>${esc(pc(cc.wD, 1))}</b>Debt weight${cc.weights === "market" ? ", market" : ""}</div><div class="big"><b>${esc(pc(cc.wacc, 2))}</b>WACC</div>`;
+    const b = s.scen.base;
+    $("mkImplied").innerHTML = res.price
+      ? `<div class="implied"><div><b>${esc(isNum(res.impliedGrowth) ? pc(res.impliedGrowth) : "> 60%")}</b>Revenue growth a year, years 1–5<span>Base case ${esc(pc(b.g1))}</span></div><div><b class="b2">${esc(isNum(res.impliedMargin) ? pc(res.impliedMargin) : "–")}</b>Or cash EBITDA margin by year 5<span>Base case ${esc(pc(b.mT))}</span></div></div>`
+      : `<p class="muted">Type a share price above to see the growth it needs.</p>`;
+    const pe = res.peers.pe, ev = res.peers.ev;
+    $("mkPeerStats").innerHTML = pe.n || ev.n
+      ? `<div class="kv">${pe.n ? `<div><b>${esc(xx1(pe.med))}</b>Median P/E</div><div><b>₹${esc(cr(pe.mid))}</b>At median P/E</div>` : ""}${ev.n ? `<div><b>${esc(xx1(ev.med))}</b>Median EV/EBITDA</div><div><b>₹${esc(cr(ev.mid))}</b>At median EV/EBITDA</div>` : ""}</div>`
+      : `<p class="muted small" style="margin:8px 0 0">Add three or more peers to put them on the valuation range.</p>`;
+    $("entityWarn").innerHTML = res.entityWarning ? `<div class="warnbox">${ic("alert")}<span>${esc(res.entityWarning)}</span></div>` : "";
+  }
+  function marketChanged() { saveMarket(); renderMarketDyn(); rendered.delete("valuation"); rendered.delete("overview"); }
+
+  // ---------------- valuation
+  const AROWS = [["prob", "Probability", 5], ["g1", "Growth, years 1–5", 0.5], ["gT", "Terminal growth", 0.25], ["mT", "Cash EBITDA margin, year 5", 0.5],
+    ["capex", "Capex, % of revenue", 0.25], ["nwc", "Working capital, % of revenue change", 0.5], ["dep", "Depreciation, % of revenue", 0.25],
+    ["waccShift", "WACC adjustment", 0.25], ["ronicSpread", "Return on new capital above WACC", 0.5]];
+  function renderValuation() {
+    const s = state.val;
+    if (!s) { $("valHero").innerHTML = '<p class="muted">Not enough data for a valuation.</p>'; return; }
+    const keys = Object.keys(s.scen);
+    $("valAssume").innerHTML = `<thead><tr><th>All in %</th>${keys.map((k) => `<th>${esc(s.scen[k].label)}</th>`).join("")}</tr></thead><tbody>${AROWS.map(([p, label, step]) =>
+      `<tr><td>${esc(label)}</td>${keys.map((k) => `<td><input class="ain" type="number" inputmode="decimal" step="${step}" data-sk="${k}" data-sp="${p}" value="${esc(+(s.scen[k][p] * 100).toFixed(2))}" aria-label="${esc(label)}, ${esc(s.scen[k].label)} case, percent"></td>`).join("")}</tr>`).join("")}</tbody>`;
+    renderValDyn();
+  }
+  function heatTable(el, sp, mid, rowHead, colHead) {
+    const vals = sp.grid.flat().filter(isNum), spread = Math.max(1, ...vals.map((v) => Math.abs(v - mid)));
+    el.innerHTML = `<thead><tr><th>${esc(rowHead)} ↓ ${esc(colHead)} →</th>${sp.cols.map((v) => `<th>${esc(pc(v))}</th>`).join("")}</tr></thead><tbody>${sp.rows.map((rv0, i) => `<tr><th>${esc(pc(rv0))}</th>${sp.grid[i].map((v, j) => {
+      if (!isNum(v)) return "<td>–</td>";
+      const t = Math.round(8 + (Math.abs(v - mid) / spread) * 52), base = i === 2 && j === 2;
+      return `<td class="${base ? "b" : ""}" style="${base ? "" : `background:color-mix(in srgb,var(${v < mid ? "--s1" : "--s2"}) ${t}%,var(--card))`}">₹${esc(cr(v))}</td>`;
+    }).join("")}</tr>`).join("")}</tbody>`;
+  }
+  function football(host, rows, price) {
+    const draw = () => {
+      const W = Math.max(280, host.clientWidth || 700), narrow = W < 620, lab = narrow ? 0 : 230, rowH = narrow ? 58 : 46, top = price ? 34 : 14;
+      const vals = rows.flatMap((x) => [x.lo, x.hi, ...(x.marks || []).map((mm) => mm[1])]).concat(price ? [price] : []).filter(isNum);
+      if (!vals.length) { host.innerHTML = '<p class="muted small">Not enough data.</p>'; return; }
+      const ticks = niceTicks(Math.max(0, Math.min(...vals) * 0.9), Math.max(...vals) * 1.06, narrow ? 3 : 5);
+      const lo = ticks[0], hi = ticks[ticks.length - 1], padR = 64, x0 = lab + 54, sx = (v) => x0 + ((v - lo) / (hi - lo)) * (W - x0 - padR);
+      const H = top + rows.length * rowH + 30;
+      const col = { dcf: "var(--s1)", sens: "color-mix(in srgb,var(--s1) 45%,var(--card))", pe: "var(--s2)", ev: "color-mix(in srgb,var(--s2) 55%,var(--card))", "52w": "var(--mute)" };
+      let g = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Valuation range in rupees per share">`;
+      for (const t of ticks) g += `<line x1="${sx(t)}" x2="${sx(t)}" y1="${top - 6}" y2="${H - 26}" style="stroke:var(--line)"/><text x="${sx(t)}" y="${H - 8}" text-anchor="middle" font-size="12" style="fill:var(--mute)">₹${esc(cr(t))}</text>`;
+      rows.forEach((x, i) => {
+        const cy = top + i * rowH + rowH / 2 + (narrow ? 8 : 0);
+        g += narrow ? `<text x="${x0 - 50}" y="${cy - 17}" font-size="13" font-weight="700" style="fill:var(--ink)">${esc(x.label)}</text>` : `<text x="0" y="${cy + 5}" font-size="14" font-weight="700" style="fill:var(--ink)">${esc(x.label)}</text>`;
+        if (!isNum(x.lo) || !isNum(x.hi)) return;
+        g += `<rect class="ffb" data-i="${i}" x="${sx(x.lo)}" y="${cy - 11}" width="${Math.max(3, sx(x.hi) - sx(x.lo))}" height="22" rx="5" style="fill:${col[x.key] || "var(--mute)"}"/>`;
+        g += `<text x="${sx(x.lo) - 6}" y="${cy + 4}" text-anchor="end" font-size="12" style="fill:var(--mute)">₹${esc(cr(x.lo))}</text><text x="${sx(x.hi) + 6}" y="${cy + 4}" font-size="12" style="fill:var(--mute)">₹${esc(cr(x.hi))}</text>`;
+        for (const [nm, v] of x.marks || []) {
+          if (!isNum(v)) continue;
+          g += nm === "Weighted" ? `<path d="M${sx(v)},${cy - 8}l8,8l-8,8l-8,-8z" style="fill:var(--ink);stroke:var(--card)" stroke-width="2"><title>Weighted ₹${esc(cr(v))}</title></path>`
+            : `<line x1="${sx(v)}" x2="${sx(v)}" y1="${cy - 11}" y2="${cy + 11}" style="stroke:var(--card)" stroke-width="3"><title>${esc(nm)} ₹${esc(cr(v))}</title></line>`;
+        }
+      });
+      if (price) g += `<line x1="${sx(price)}" x2="${sx(price)}" y1="${top - 8}" y2="${H - 26}" style="stroke:var(--ink)" stroke-width="2" stroke-dasharray="5 4"/><text x="${sx(price)}" y="${top - 14}" text-anchor="middle" font-size="13" font-weight="800" style="fill:var(--ink)">Price ₹${esc(cr(price))}</text>`;
+      host.innerHTML = g + "</svg>";
+    };
+    draw();
+    if (host._ro) host._ro.disconnect();
+    host._ro = new ResizeObserver(() => draw());
+    host._ro.observe(host);
+  }
+  function renderValDyn() {
+    const s = state.val, res = ER.runValuation(s), keys = Object.keys(s.scen);
+    if (!keys.includes(state.scen)) state.scen = keys.includes("base") ? "base" : keys[0];
+    const sel = state.scen, d = res.scen[sel];
+    const warns = [...new Set(Object.values(res.scen).flatMap((x) => [...(x.errors || []), ...(x.warnings || [])]).concat(res.warnings || []))];
+    $("valWarn").innerHTML = [res.entityWarning, ...warns].filter(Boolean).map((w) => `<div class="warnbox">${ic("alert")}<span>${esc(w)}</span></div>`).join("");
+    const up = (u) => (isNum(u) ? `<span class="delta ${u >= 0 ? "good" : "bad"}">${ic(u >= 0 ? "up" : "down")}${esc(pc(Math.abs(u), 0))}</span>` : "");
+    $("valHero").innerHTML = `<div class="vw"><div class="l">Probability-weighted value</div><div class="vbig">${isNum(res.weighted) ? "₹" + esc(cr(res.weighted)) : "–"}</div>`
+      + (res.price ? `<div class="vcmp">${up(res.weightedUpside)} <span>vs ₹${esc(cr(res.price))}</span></div>` : `<a class="addp" href="#market">${ic("pen")}Add a share price</a>`) + `</div>`
+      + keys.map((k) => { const x = res.scen[k], sc = s.scen[k];
+        return `<button type="button" class="sc" data-s="${esc(k)}" aria-pressed="${k === sel}"><span class="l">${esc(sc.label)}<span>${esc(pc(sc.prob, 0))}</span></span><b>${x.ok ? "₹" + esc(cr(x.perShare)) : "–"}</b>${res.price && x.ok ? up(x.upside) : '<span class="muted small">per share</span>'}</button>`; }).join("");
+    football($("ffChart"), res.football, res.price);
+    $("scenSeg").innerHTML = keys.map((k) => `<button type="button" data-s="${esc(k)}" aria-pressed="${k === sel}">${esc(s.scen[k].label)}</button>`).join("");
+    if (d && d.ok) {
+      chart($("chFcf"), { title: `Free cash flow, ${s.scen[sel].label.toLowerCase()} case, ₹ crore`, type: "bar", cats: d.rows.map((x) => x.year), height: 230, fmt: fmtCr,
+        series: [{ name: "Cash flow", values: d.rows.map((x) => x.fcff) }, { name: "Present value", values: d.rows.map((x) => x.pv) }] });
+      $("valKv").innerHTML = `<div><b>₹${esc(cr(d.ev))} cr</b>Enterprise value</div><div><b>₹${esc(cr(d.equity))} cr</b>Equity value</div><div><b>${esc(pc(d.tvShare, 0))}</b>From terminal value</div>`
+        + `<div><b>${esc(pc(d.inputs.wacc))}</b>WACC</div><div><b>${esc(pc(d.inputs.ronic))}</b>Return on new capital</div><div><b>${esc(xx1(d.exitMultiple))}</b>Exit multiple</div>`;
+    } else { $("chFcf").innerHTML = `<p class="err">${esc((d && d.errors || []).join(" ") || "This case cannot run.")}</p>`; $("valKv").innerHTML = ""; }
+    const b = res.scen.base;
+    if (res.sensWG && b && b.ok) {
+      heatTable($("sensWG"), res.sensWG, b.perShare, "WACC", "growth");
+      heatTable($("sensGM"), res.sensGM, b.perShare, "Growth", "margin");
+    } else { $("sensWG").innerHTML = ""; $("sensGM").innerHTML = ""; }
   }
 
   // ---------------- decisions and rules
@@ -514,8 +651,11 @@
     const res = ER.redecide(r, state.rules.policy, { quality: state.rules.quality });
     if (res.basis !== r.basis) state.basis = res.basis;
     state.result = res;
-    state.valBase = res.valuation ? { ...res.valuation } : null;
-    if (!state.valEdited && state.valBase) state.val = { ...state.valBase, price: state.val ? state.val.price : null };
+    const keepM = state.val ? clone({ market: state.val.market, peers: state.val.peers }) : null, keepS = state.valEdited && state.val ? clone(state.val.scen) : null;
+    state.valBase = res.valuation ? clone(res.valuation) : null;
+    state.val = res.valuation ? clone(res.valuation) : null;
+    if (state.val && keepM) { Object.assign(state.val.market, keepM.market); state.val.peers = keepM.peers; }
+    if (state.val && keepS) state.val.scen = keepS;
     rendered.clear();
     renderView();
     if (open) $("rulesPanel").open = true;
@@ -557,7 +697,8 @@
     }
     if (kind === "pdf") {
       await loadScript(LIBS.jspdf); await loadScript(LIBS.autotable);
-      return [`${stem()}_research_report.pdf`, ERX.buildPdf(r, { ...o, jsPDF: window.jspdf.jsPDF })];
+      await loadLocal("pdf-font.js").catch(() => null);
+      return [`${stem()}_research_report.pdf`, ERX.buildPdf(r, { ...o, jsPDF: window.jspdf.jsPDF, fonts: window.ERD_PDF_FONTS })];
     }
     await loadScript(LIBS.pptx);
     return [`${stem()}_summary_deck.pptx`, await ERX.buildPptx(r, { ...o, PptxGenJS: window.PptxGenJS, JSZip: window.JSZip })];
@@ -567,9 +708,9 @@
     const pend = state.result.items.filter((i) => i.status === "Pending").length;
     $("gate").innerHTML = pend ? `<span class="tag" style="color:var(--bad);font-size:15px;padding:7px 14px">${ic("alert")}${pend} item(s) still need review</span>`
       : `<span class="tag" style="color:var(--ok);font-size:15px;padding:7px 14px">${ic("check")}Everything decided</span>`;
-    $("xgrid").innerHTML = [["xlsx", "XLS", "var(--s3)", "Excel workbook", "Statements, ratios, DCF and sources"],
-      ["pdf", "PDF", "var(--s1)", "Research report", "Charts, scorecard and valuation"],
-      ["pptx", "PPT", "var(--s2)", "Presentation", "Ten slides, editable charts"]]
+    $("xgrid").innerHTML = [["xlsx", "XLS", "var(--s3)", "Excel workbook", "Six sheets: summary, financials, ratios, live DCF, market, sources"],
+      ["pdf", "PDF", "var(--s1)", "Research report", "Eight pages: summary, charts, quality, valuation range"],
+      ["pptx", "PPT", "var(--s2)", "Presentation", "Fourteen slides with editable charts"]]
       .map(([k, lab, col, t, d]) => `<div class="card x">${FILE_ART(lab, col)}<h3>${esc(t)}</h3><p>${esc(d)}</p><button class="btn primary" type="button" data-x="${k}">${ic("export")}Download</button></div>`).join("");
     if (inClaude()) downloadsNS().then((dl) => { if (!dl) { $("xmsg").textContent = NO_DL; document.querySelectorAll("[data-x]").forEach((b) => (b.disabled = true)); } });
   }
@@ -671,16 +812,40 @@
     $("stTable").onclick = (e) => { const b = e.target.closest("button.cell"); if (b) openSource(b.dataset.m, b.dataset.y); };
     $("dwClose").onclick = closeDrawer;
     addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("drawer").hidden) closeDrawer(); });
-    $("scenSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; state.scen = b.dataset.s; $("scenSeg").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b)); renderValRes(); };
-    $("valForm").oninput = (e) => {
-      const el = e.target, k = el.dataset.k;
-      if (!k) return;
-      const raw = el.value === "" ? null : parseFloat(el.value);
-      state.val[k] = raw === null || !isFinite(raw) ? (k === "price" ? null : state.val[k]) : el.dataset.pct === "true" ? raw / 100 : raw;
-      if (k !== "price") state.valEdited = true;
-      renderValRes();
+    const pickScen = (e) => { const b = e.target.closest("[data-s]"); if (!b || !state.val) return; state.scen = b.dataset.s; renderValDyn(); };
+    $("scenSeg").onclick = pickScen;
+    $("valHero").onclick = pickScen;
+    $("valAssume").oninput = (e) => {
+      const el = e.target, k = el.dataset.sk, p = el.dataset.sp;
+      if (!k || !p || !state.val) return;
+      const v = parseFloat(el.value);
+      if (!isFinite(v)) return;
+      state.val.scen[k][p] = v / 100;
+      state.valEdited = true;
+      rendered.delete("overview");
+      renderValDyn();
     };
-    $("valReset").onclick = () => { state.val = { ...state.valBase, price: state.val.price }; state.valEdited = false; rerender("valuation"); };
+    $("valReset").onclick = () => { if (!state.valBase) return; state.val.scen = clone(state.valBase.scen); state.valEdited = false; rendered.delete("overview"); rerender("valuation"); };
+    $("v-market").oninput = (e) => {
+      const el = e.target, s = state.val;
+      if (!s) return;
+      const num = () => { const v = parseFloat(el.value); return isFinite(v) && v > 0 ? v : null; };
+      if (el.id === "mkPrice") s.market.price = num();
+      else if (el.id === "mkLow") s.market.low52 = num();
+      else if (el.id === "mkHigh") s.market.high52 = num();
+      else if (el.id === "mkDate") s.market.price_date = el.value.slice(0, 40);
+      else if (el.dataset.mk) { const v = parseFloat(el.value); if (!isFinite(v)) return; s.market[el.dataset.mk] = el.dataset.pct === "true" ? v / 100 : v; }
+      else if (el.dataset.pk) { const i = +el.dataset.pi, x = s.peers[i]; if (!x) return; if (el.dataset.pk === "name") x.name = el.value.slice(0, 40); else { const v = parseFloat(el.value); x[el.dataset.pk] = isFinite(v) && v > 0 ? v : null; } }
+      else return;
+      marketChanged();
+    };
+    $("mkEntity").onchange = (e) => { if (!state.val) return; state.val.market.entity = e.target.value; marketChanged(); };
+    $("v-market").onclick = (e) => {
+      const rm = e.target.closest("[data-prm]");
+      if (rm && state.val) { state.val.peers.splice(+rm.dataset.prm, 1); ensurePeers(); renderPeers(); marketChanged(); return; }
+      if (e.target.closest("#peerAdd") && state.val) { if (state.val.peers.length < 12) state.val.peers.push({ name: "", pe: null, ev_ebitda: null }); renderPeers(); const ins = $("mkPeers").querySelectorAll("input[data-pk=name]"); if (ins.length) ins[ins.length - 1].focus(); return; }
+      if (e.target.closest("#mkReset") && state.val) { for (const k of MKEYS) state.val.market[k] = ER.RULES.MARKET[k].value; marketChanged(); rerender("market"); }
+    };
     $("items").onclick = (e) => {
       const b = e.target.closest("button[data-act]");
       if (!b) return;

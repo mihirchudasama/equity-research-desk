@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Equity Research Desk</title>
-<meta name="claude:search" content="A browser tool that turns company annual report PDFs into an equity research pack. Drop in reports and it finds the financial statements, links every figure to its page, checks that the accounts tie out, scores earnings quality, runs a DCF valuation and exports Excel, PDF and PowerPoint. Bold black, white and red design with large numbers, charts and a drag-and-drop upload screen; also known as a financial statement analyser or research report generator.">
+<meta name="claude:search" content="A browser tool that turns company annual report PDFs into an equity research pack. Drop in reports and it finds the financial statements, links every figure to its page, checks that the accounts tie out, scores earnings quality, runs a ten-year DCF with worst, base and best cases, compares it with the share price and peers on a market screen, and exports an Excel model, a PDF report and a PowerPoint deck. Bold black, white and red design with large numbers, charts and a drag-and-drop upload screen; also known as a financial statement analyser, valuation model or research report generator.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap">
@@ -196,12 +196,22 @@ nav.tabs a[aria-current=page]{color:var(--bg);background:var(--ink)}
 .ins b{display:block;font-stretch:112%;font-weight:800;font-size:28px;line-height:1.1}
 .ins span{color:var(--mute);font-size:14px;font-weight:600}
 .trust{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.vstrip{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-top:14px;padding:14px 18px;border-radius:18px;background:var(--soft);color:var(--ink);text-decoration:none}
+.vstrip[hidden]{display:none}
+.vstrip:hover{background:color-mix(in srgb,var(--ink) 8%,var(--soft))}
+.vstrip .k{display:inline-flex;align-items:center;gap:8px;font-weight:800;color:var(--mute)}
+.vstrip .k svg{width:18px;height:18px}
+.vstrip>b{font-stretch:112%;font-weight:800;font-size:24px}
+.vstrip .w{color:var(--mute);font-weight:700}.vstrip .w b{color:var(--ink);font-size:18px}
+.vstrip .go{margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-weight:800}
+.vstrip .go svg{width:16px;height:16px;transform:rotate(-90deg)}
 .trust a{display:inline-flex;align-items:center;gap:7px;text-decoration:none;color:var(--ink);background:var(--soft);padding:8px 14px;border-radius:999px;font-weight:700;font-size:14px}
 .trust a svg{width:16px;height:16px;color:var(--ok)}
 @media(max-width:960px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.grid2,.grid3{grid-template-columns:1fr}}
 </style>
 <section class="view" id="v-overview" aria-label="Overview">
   <div class="kpis" id="kpis"></div>
+  <a class="vstrip" id="vstrip" href="#valuation" hidden></a>
   <div class="grid2">
     <div class="card chart" id="chMain"></div>
     <div class="ins" id="insights"></div>
@@ -259,34 +269,140 @@ nav.tabs a[aria-current=page]{color:var(--bg);background:var(--ink)}
 </section>
 
 <style>
-.vhead{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:flex-end;justify-content:space-between}
-.vbig{font-stretch:112%;font-weight:800;font-size:clamp(56px,8vw,96px);line-height:.95}
-.vcmp{font-weight:700;margin-top:8px}
-.vgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:14px;margin-top:18px}
+.vbig{font-stretch:112%;font-weight:800;font-size:clamp(44px,5.6vw,76px);line-height:.95}
+.vcmp{font-weight:700;margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .fld{display:grid;gap:4px}
 .fld label{font-size:13px;font-weight:700;color:var(--mute)}
 .fld .in{display:flex;align-items:center;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);padding:0 10px}
 .fld .in:focus-within{border-color:var(--ink)}
-.fld input{border:0;outline:0;background:transparent;min-height:44px;width:100%;font-size:17px;font-weight:700;text-align:right}
+.fld input,.fld select{border:0;outline:0;background:transparent;min-height:44px;width:100%;font-size:16px;font-weight:700;color:var(--ink)}
+.fld input[type=number]{text-align:right}
 .fld .u{color:var(--mute);font-weight:700;margin-left:4px;white-space:nowrap}
 .kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
 .kv div{background:var(--soft);border-radius:14px;padding:12px 14px;font-size:14px;color:var(--mute);font-weight:600}
 .kv b{display:block;color:var(--ink);font-size:21px;font-stretch:112%;font-weight:800}
-.imp{background:var(--hl);border-radius:14px;padding:12px 16px;margin-top:14px;font-weight:600}
-.sens td,.sens th{text-align:right!important;position:static!important;min-width:0!important}
-.sens td.base{background:var(--ink)!important;color:var(--bg);font-weight:800}
+.warnbox{display:flex;gap:10px;align-items:flex-start;background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);border-radius:14px;padding:12px 16px;font-weight:700;margin-bottom:12px}
+.warnbox svg{width:20px;height:20px;flex:none;stroke-width:2.5}
 .err{color:var(--bad);font-weight:700}
-@media(max-width:960px){.vgrid{grid-template-columns:1fr}.kv{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* market */
+.mtop{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);gap:14px}
+.pcard .plab{font-weight:800;color:var(--mute);font-size:14px}
+.pin{display:flex;align-items:baseline;gap:6px;border-bottom:3px solid var(--ink);margin:4px 0 16px}
+.pin span,.pin input{font-stretch:112%;font-weight:800;font-size:clamp(38px,4.6vw,58px);line-height:1.15;color:var(--ink)}
+.pin input{border:0;outline:0;background:transparent;width:100%;min-width:0;padding:0;font-family:inherit}
+.pin input::placeholder{color:var(--line)}
+.pin:focus-within{border-color:var(--red)}
+.prow{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:10px;margin-bottom:10px}
+.mtiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.mt{background:var(--soft);border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;gap:6px;min-height:108px}
+.mt .l{font-size:13px;font-weight:800;color:var(--mute)}
+.mt b{font-stretch:112%;font-weight:800;font-size:clamp(24px,2.6vw,32px);line-height:1.05}
+.mt .n{font-size:12.5px;color:var(--mute);font-weight:600;min-height:16px}
+.mt.empty b{color:var(--line)}
+.mrow .card>h3,.vgrid .card>h3,.grid2 .card>h3{font-size:17px;font-weight:800;margin-bottom:10px}
+.mi{display:grid;grid-template-columns:minmax(0,1fr) 112px 86px 30px;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.mi label{font-weight:700;font-size:14px}
+.mi .in{display:flex;align-items:center;border:1.5px solid var(--line);border-radius:10px;padding:0 8px;background:var(--bg)}
+.mi .in:focus-within{border-color:var(--ink)}
+.mi input{border:0;outline:0;background:transparent;min-height:38px;width:100%;font-size:16px;font-weight:700;text-align:right;color:var(--ink)}
+.mi .u{color:var(--mute);font-weight:700;margin-left:3px}
+.st{font-size:12px;font-weight:800;padding:4px 8px;border-radius:999px;text-align:center;background:var(--soft);color:var(--mute);white-space:nowrap}
+.st.you{background:color-mix(in srgb,var(--s2) 16%,transparent);color:var(--s2)}
+.src{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;color:var(--mute);background:var(--soft)}
+.src svg{width:15px;height:15px}
+a.src:hover{color:var(--ink)}
+.wacc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:14px}
+.wacc div{background:var(--soft);border-radius:14px;padding:10px 12px;font-size:13px;color:var(--mute);font-weight:700}
+.wacc b{display:block;color:var(--ink);font-size:21px;font-stretch:112%;font-weight:800}
+.wacc .big{background:var(--ink);color:color-mix(in srgb,var(--bg) 72%,transparent)}
+.wacc .big b{color:var(--bg)}
+.implied{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.implied div{background:var(--soft);border-radius:14px;padding:12px 14px;font-size:13px;font-weight:700;color:var(--mute)}
+.implied b{display:block;font-size:34px;line-height:1.1;font-stretch:112%;font-weight:800;color:var(--s1)}
+.implied b.b2{color:var(--s2)}
+.implied span{display:block;margin-top:6px;font-weight:600}
+.peers{margin-top:4px}
+.peers th,.peers td{padding:4px 4px!important;border-bottom:0!important}
+.peers td:first-child,.peers th:first-child{min-width:0!important;position:static!important}
+.peers input{width:100%;border:1.5px solid var(--line);border-radius:10px;min-height:38px;padding:0 8px;background:var(--bg);color:var(--ink);font-weight:700;font-size:15px}
+.peers input[type=number]{text-align:right;width:92px}
+.xbtn{border:0;background:var(--soft);color:var(--mute);width:34px;height:34px;border-radius:50%;cursor:pointer;display:grid;place-items:center}
+.xbtn svg{width:14px;height:14px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.mfoot{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+/* valuation */
+.vhero{display:grid;grid-template-columns:minmax(0,1.25fr) repeat(3,minmax(0,1fr));gap:12px}
+.vw{background:var(--ink);color:var(--bg);border-radius:20px;padding:18px 20px}
+.vw .l{font-weight:700;font-size:14px;color:color-mix(in srgb,var(--bg) 70%,transparent);margin-bottom:8px}
+.vw .vcmp span{color:color-mix(in srgb,var(--bg) 75%,transparent)}
+.vw .delta.good{background:#3ccf91;color:#0b2a1d}.vw .delta.bad{background:#ff7a7a;color:#2a0b0b}
+.addp{display:inline-flex;align-items:center;gap:6px;margin-top:12px;color:var(--bg);font-weight:800;text-decoration:underline;text-underline-offset:3px}
+.addp svg{width:16px;height:16px}
+.sc{display:flex;flex-direction:column;align-items:flex-start;gap:4px;border:1.5px solid var(--line);border-radius:20px;padding:16px 18px;background:var(--card);cursor:pointer;text-align:left;font:inherit;color:inherit}
+.sc:hover{border-color:var(--mute)}
+.sc[aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}
+.sc .l{display:flex;width:100%;justify-content:space-between;font-weight:800;font-size:15px}
+.sc .l span{color:var(--mute);font-weight:700;font-size:13px}
+.sc b{font-stretch:112%;font-weight:800;font-size:clamp(28px,3vw,40px);line-height:1.1;margin:6px 0 4px}
+.ffcard{margin-top:14px}
+.ffcard h3{font-size:17px;font-weight:800;margin-bottom:6px}
+.ffleg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mute);margin-bottom:8px}
+.ffleg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+#ffChart svg{display:block;width:100%;overflow:visible}
+.vgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:14px;margin-top:14px}
+.atab th,.atab td{padding:6px 5px!important}
+.atab td:first-child,.atab th:first-child{min-width:0!important;white-space:normal;position:static!important}
+.atab thead th:first-child{font-size:12px;color:var(--mute)}
+.ain{width:78px;border:1.5px solid var(--line);border-radius:8px;min-height:36px;padding:0 8px;text-align:right;font-weight:700;font-size:15px;background:var(--bg);color:var(--ink)}
+.ain:focus{outline:0;border-color:var(--ink)}
+.grid2.even{grid-template-columns:1fr 1fr}
+.heat th,.heat td{text-align:center!important;position:static!important;min-width:0!important;padding:9px 6px!important}
+.heat thead th:first-child{text-align:left!important;font-size:12px}
+.heat tbody th{font-weight:800}
+.heat td{font-weight:700}
+.heat td.b{background:var(--ink);color:var(--bg)}
+.vgrid .seg{margin-bottom:10px}
+@media(max-width:960px){.mtop,.vgrid{grid-template-columns:1fr}.vhero{grid-template-columns:1fr 1fr}.vw{grid-column:1/-1}.mtiles{grid-template-columns:1fr 1fr}.wacc{grid-template-columns:1fr 1fr}.kv{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:960px){.grid2.even{grid-template-columns:1fr}}
+@media(max-width:560px){.ain{width:58px;padding:0 6px}.peers input[type=number]{width:62px}.prow{grid-template-columns:1fr 1fr}.prow .fld:first-child{grid-column:1/-1}.mi{grid-template-columns:minmax(0,1fr) 104px 30px}.mi .st{display:none}.implied{grid-template-columns:1fr}.vhero{grid-template-columns:1fr}}
 </style>
-<section class="view" id="v-valuation" aria-label="Valuation">
-  <div class="h2row"><h2>Valuation</h2><div class="seg" id="scenSeg" role="group" aria-label="Scenario"></div></div>
-  <div id="valTop"></div>
-  <div class="vgrid">
-    <div class="card"><div class="fields" id="valForm"></div><div style="margin-top:12px"><button class="btn" type="button" id="valReset">Reset</button></div></div>
-    <div class="card"><div class="chart" id="chFcf"></div><div class="scroll" style="margin-top:14px"><table class="tbl sens" id="sens"></table></div></div>
+<section class="view" id="v-market" aria-label="Market">
+  <div class="h2row"><h2>Market</h2><span class="tag" id="mkAsOf"></span></div>
+  <div id="entityWarn"></div>
+  <div class="mtop">
+    <div class="card pcard">
+      <label class="plab" for="mkPrice">Share price</label>
+      <div class="pin"><span aria-hidden="true">₹</span><input id="mkPrice" type="number" inputmode="decimal" step="any" min="0" placeholder="Today's price"></div>
+      <div class="prow">
+        <div class="fld"><label for="mkDate">Price date</label><div class="in"><input id="mkDate" type="text" maxlength="40" placeholder="e.g. 19 Dec 2026"></div></div>
+        <div class="fld"><label for="mkLow">52-week low</label><div class="in"><input id="mkLow" type="number" inputmode="decimal" step="any" min="0"><span class="u">₹</span></div></div>
+        <div class="fld"><label for="mkHigh">52-week high</label><div class="in"><input id="mkHigh" type="number" inputmode="decimal" step="any" min="0"><span class="u">₹</span></div></div>
+      </div>
+      <div class="fld"><label for="mkEntity">Company type</label><div class="in"><select id="mkEntity"><option value="corporate">Operating company</option><option value="bank">Bank or lender</option><option value="insurer">Insurer</option><option value="holding">Holding company</option></select></div></div>
+    </div>
+    <div class="mtiles" id="mkTiles"></div>
   </div>
-  <p class="muted small">Illustrative DCF on your assumptions. Not a recommendation.</p>
+  <div class="grid2 mrow">
+    <div class="card"><h3>Cost of capital</h3><div id="mkInputs"></div><div class="wacc" id="mkWacc"></div><div class="mfoot"><button class="btn" type="button" id="mkReset">Reset to reference</button></div></div>
+    <div class="card"><h3>What the price implies</h3><div id="mkImplied"></div><h3 style="margin-top:20px">Peers</h3><div class="scroll"><table class="tbl peers" id="mkPeers"></table></div><div class="mfoot"><button class="btn" type="button" id="peerAdd">Add peer</button></div><div id="mkPeerStats"></div></div>
+  </div>
+</section>
+
+<section class="view" id="v-valuation" aria-label="Valuation">
+  <div class="h2row"><h2>Valuation</h2><button class="btn" type="button" id="valReset">Reset assumptions</button></div>
+  <div id="valWarn"></div>
+  <div class="vhero" id="valHero"></div>
+  <div class="card ffcard"><h3>Valuation range, ₹ per share</h3><div class="ffleg"><span><i style="background:var(--s1)"></i>DCF, worst to best</span><span><i style="background:color-mix(in srgb,var(--s1) 45%,var(--card))"></i>Base, WACC ±1 pp, growth ±0.5 pp</span><span><i style="background:var(--s2)"></i>Peers</span><span><i style="background:var(--ink);transform:rotate(45deg) scale(.8)"></i>Weighted</span></div><div id="ffChart"></div></div>
+  <div class="vgrid">
+    <div class="card"><h3>Assumptions</h3><div class="scroll"><table class="tbl atab" id="valAssume"></table></div></div>
+    <div class="card"><div class="seg" id="scenSeg" role="group" aria-label="Case"></div><div class="chart" id="chFcf"></div><div class="kv" id="valKv"></div></div>
+  </div>
+  <div class="grid2 even">
+    <div class="card"><h3>WACC and terminal growth</h3><div class="scroll"><table class="tbl heat" id="sensWG"></table></div></div>
+    <div class="card"><h3>Growth and margin by year 5</h3><div class="scroll"><table class="tbl heat" id="sensGM"></table></div></div>
+  </div>
+  <p class="muted small">Ten-year DCF on cash flows after lease payments. A model on stated assumptions, not a recommendation.</p>
 </section>
 
 <style>
@@ -382,6 +498,8 @@ textarea{width:100%;min-height:140px;border:1.5px solid var(--line);border-radiu
 <script src="rules.js"></script>
 <script src="engine.js"></script>
 <script src="exports.js"></script>
+<script src="report.js"></script>
+<script src="deck.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
