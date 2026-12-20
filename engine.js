@@ -870,7 +870,7 @@
     if (res.sensWG) { const inner = res.sensWG.grid.slice(1, 4).flatMap((r) => r.slice(1, 4)).filter(isNum); ff.push({ key: "sens", label: "Base DCF: WACC ±1pp, g ±0.5pp", lo: Math.min(...inner), hi: Math.max(...inner), marks: [] }); }
     if (peE.n >= 3) ff.push({ key: "pe", label: `Peer P/E (Q1–Q3, n=${peE.n})`, lo: res.peers.pe.lo, hi: res.peers.pe.hi, marks: [["Median", res.peers.pe.mid]] });
     if (evE.n >= 3) ff.push({ key: "ev", label: `Peer EV/EBITDA (Q1–Q3, n=${evE.n})`, lo: res.peers.ev.lo, hi: res.peers.ev.hi, marks: [["Median", res.peers.ev.mid]] });
-    if (isNum(mk.low52) && isNum(mk.high52) && mk.high52 > 0) ff.push({ key: "52w", label: "52-week trading range", lo: mk.low52, hi: mk.high52, marks: [] });
+    if (isNum(mk.low52) && isNum(mk.high52) && mk.high52 > 0) ff.push({ key: "52w", label: "52-week trading range", lo: Math.min(mk.low52, mk.high52), hi: Math.max(mk.low52, mk.high52), marks: [] });
     res.football = ff;
     res.entityWarning = mk.entity && mk.entity !== "corporate"
       ? { bank: "Banks and lenders: FCFF DCF is not appropriate. Use residual income or P/B against sustainable ROE.", insurer: "Insurers: use embedded value or distributable earnings, not FCFF DCF.", holding: "Holding companies: use sum-of-the-parts; a single blended DCF can mislead." }[mk.entity] : null;

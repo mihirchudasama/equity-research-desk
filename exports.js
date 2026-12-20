@@ -366,8 +366,9 @@
     inp("price", "Share price (₹)", price, XL.RS2, "Your input", "Type today's closing price (NSE or BSE). Everything below updates.", { yellow: true });
     inp("date", "Price date", mk.price_date || null, undefined, "Your input", "", { yellow: true });
     ws.getCell(R.date, 2).alignment = { horizontal: "right" };
-    inp("low", "52-week low (₹)", isNum(mk.low52) ? mk.low52 : null, XL.RS2, "Your input", "Optional: shown on the valuation range.", { yellow: true });
-    inp("high", "52-week high (₹)", isNum(mk.high52) ? mk.high52 : null, XL.RS2, "Your input", "", { yellow: true });
+    const w52 = isNum(mk.low52) && isNum(mk.high52) ? [Math.min(mk.low52, mk.high52), Math.max(mk.low52, mk.high52)] : [mk.low52, mk.high52];
+    inp("low", "52-week low (₹)", isNum(w52[0]) ? w52[0] : null, XL.RS2, "Your input", "Optional: shown on the valuation range.", { yellow: true });
+    inp("high", "52-week high (₹)", isNum(w52[1]) ? w52[1] : null, XL.RS2, "Your input", "", { yellow: true });
     R.shares = r;
     put(ws, r, 1, `Shares outstanding (crore), ${st.years[st.years.length - 1]}`);
     put(ws, r, 2, { f: `Financials!$${st.last}$${st.rows.d_shares}`, r: f.shares }, { color: XL.GREENLINK, fmt: XL.SH });
@@ -397,7 +398,7 @@
     calc("mcap", "Market capitalisation (₹ cr)", `IF(${P},${B("price")}*${B("shares")},"")`, m.mcap, XL.NUM, "");
     calc("evx", "Enterprise value excl. leases (₹ cr)", `IF(${P},B${R.mcap}-${st.ref("d_cash_liquid")}+${st.ref("d_borrowings")}+${st.ref("non_controlling_interest")},"")`, m.evEx, XL.NUM, "Market cap − cash and liquid investments + borrowings + minority interest.");
     calc("evi", "Enterprise value incl. leases (₹ cr)", `IF(${P},B${R.evx}+${st.ref("d_lease_liabilities")},"")`, m.evInc, XL.NUM, "Adds lease liabilities: pairs with EBITDA after Ind AS 116.");
-    calc("pe", "Price / earnings", `IF(${P},${B("price")}/${st.ref("eps_basic_diluted")},"")`, m.pe, XL.MULT, "Latest reported EPS.");
+    calc("pe", `Price / earnings (${f.year} EPS)`, `IF(${P},${B("price")}/${st.ref("eps_basic_diluted")},"")`, m.pe, XL.MULT, "Annual EPS from the latest report. Market sites such as Google use the last four quarters.");
     calc("eve", "EV / EBITDA (Ind AS 116)", `IF(${P},B${R.evi}/${st.ref("d_ebitda")},"")`, m.evEbitdaPost, XL.MULT, "EV incl. leases / EBITDA before lease payments.");
     calc("evc", "EV / cash EBITDA (after lease payments)", `IF(${P},B${R.evx}/${st.ref("d_cash_ebitda")},"")`, m.evEbitdaPre, XL.MULT, "EV excl. leases / EBITDA after lease payments.");
     calc("pb", "Price / book", `IF(${P},B${R.mcap}/${st.ref("d_total_equity")},"")`, m.pb, XL.MULT2, "");

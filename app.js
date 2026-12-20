@@ -456,6 +456,7 @@
     if (!o || typeof o !== "object") return;
     const m = setup.market;
     for (const k of ["price", "low52", "high52"]) if (isNum(o[k]) && o[k] > 0) m[k] = o[k];
+    if (isNum(m.low52) && isNum(m.high52) && m.low52 > m.high52) [m.low52, m.high52] = [m.high52, m.low52];
     if (typeof o.price_date === "string") m.price_date = o.price_date.slice(0, 40);
     if (["corporate", "bank", "insurer", "holding"].includes(o.entity)) m.entity = o.entity;
     if (o.over && typeof o.over === "object") for (const k of MKEYS) if (isNum(o.over[k])) m[k] = o.over[k];
@@ -495,10 +496,11 @@
     const s = state.val, m = s.market, M = ER.RULES.MARKET, f = s.facts, res = ER.runValuation(s), mm = res.market;
     const SHORT = { "Neutral default": "Default" };
     for (const k of MKEYS) { const el = $(`st-${k}`); if (!el) continue; const you = Math.abs(m[k] - M[k].value) > 1e-12; el.textContent = you ? "Yours" : SHORT[M[k].status] || M[k].status; el.className = `st${you ? " you" : ""}`; el.title = M[k].source; }
-    const T = [["Market cap", mm ? `₹${cr(mm.mcap)} cr` : "", ""], ["Price / earnings", mm ? xx1(mm.pe) : "", `EPS ₹${isNum(f.eps) ? f.eps.toFixed(1) : "–"}`],
+    const T = [["Market cap", mm ? `₹${cr(mm.mcap)} cr` : "", ""], [`P/E, ${f.year}`, mm ? xx1(mm.pe) : "", `on annual EPS ₹${isNum(f.eps) ? f.eps.toFixed(1) : "–"}`],
       ["EV / EBITDA", mm ? xx1(mm.evEbitdaPost) : "", "Ind AS 116"], ["EV / cash EBITDA", mm ? xx1(mm.evEbitdaPre) : "", "after lease payments"],
       ["Price / book", mm ? xx1(mm.pb) : "", ""], ["FCF yield", mm ? pc(mm.fcfYield) : "", mm ? `dividend ${pc(mm.divYield)}` : "after leases"]];
-    $("mkTiles").innerHTML = T.map(([l, v, n]) => `<div class="mt${v ? "" : " empty"}"><span class="l">${esc(l)}</span><b>${esc(v || "–")}</b><span class="n">${esc(n)}</span></div>`).join("");
+    $("mkTiles").innerHTML = T.map(([l, v, n]) => `<div class="mt${v ? "" : " empty"}"><span class="l">${esc(l)}</span><b>${esc(v || "–")}</b><span class="n">${esc(n)}</span></div>`).join("")
+      + `<p class="mnote">Multiples use ${esc(f.year)} annual figures. Google and NSE show P/E on the last four quarters, so theirs can differ.</p>`;
     const cc = res.cc;
     $("mkWacc").innerHTML = `<div><b>${esc(pc(cc.ke, 2))}</b>Cost of equity</div><div><b>${esc(pc(cc.kdAT, 2))}</b>Debt, after tax</div><div><b>${esc(pc(cc.wD, 1))}</b>Debt weight${cc.weights === "market" ? ", market" : ""}</div><div class="big"><b>${esc(pc(cc.wacc, 2))}</b>WACC</div>`;
     const b = s.scen.base;
@@ -840,6 +842,16 @@
       marketChanged();
     };
     $("mkEntity").onchange = (e) => { if (!state.val) return; state.val.market.entity = e.target.value; marketChanged(); };
+    $("v-market").addEventListener("change", (e) => {
+      if (!state.val || !["mkLow", "mkHigh"].includes(e.target.id)) return;
+      const m = state.val.market;
+      if (isNum(m.low52) && isNum(m.high52) && m.low52 > m.high52) {
+        [m.low52, m.high52] = [m.high52, m.low52];
+        $("mkLow").value = m.low52; $("mkHigh").value = m.high52;
+        toast("Swapped: the 52-week low is the smaller number");
+        marketChanged();
+      }
+    });
     $("v-market").onclick = (e) => {
       const rm = e.target.closest("[data-prm]");
       if (rm && state.val) { state.val.peers.splice(+rm.dataset.prm, 1); ensurePeers(); renderPeers(); marketChanged(); return; }

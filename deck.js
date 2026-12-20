@@ -158,10 +158,10 @@
       const sc = vp.s.scen, keys = vp.keys, base = r.scen.base, mk = vp.mk, cc = r.cc, M0 = ER.RULES.MARKET;
       // ============================================================ 8. market
       const m = r.market;
-      const s8 = slide("Valuation", "Market", r.price && m ? `At ${rs(r.price)}: ${xx(m.pe)} earnings, ${xx(m.evEbitdaPost)} EBITDA` : "Cost of capital; share price not entered",
+      const s8 = slide("Valuation", "Market", r.price && m ? `At ${rs(r.price)}: ${xx(m.pe)} ${vp.f.year} earnings, ${xx(m.evEbitdaPost)} EBITDA` : "Cost of capital; share price not entered",
         `Market inputs are reference values as of ${M0.as_of}; the share price is entered by the user. ${M0.why}`);
       if (r.price && m) {
-        const T6 = [["Market cap", `₹${nIN0.format(m.mcap)} cr`, ""], ["Price / earnings", xx(m.pe), `EPS ₹${vp.f.eps.toFixed(1)}`], ["EV / EBITDA", xx(m.evEbitdaPost), "Ind AS 116, EV incl. leases"],
+        const T6 = [["Market cap", `₹${nIN0.format(m.mcap)} cr`, ""], [`P/E, ${vp.f.year}`, xx(m.pe), `annual EPS ₹${vp.f.eps.toFixed(1)}`], ["EV / EBITDA", xx(m.evEbitdaPost), "Ind AS 116, EV incl. leases"],
           ["EV / cash EBITDA", xx(m.evEbitdaPre), "after lease payments"], ["Price / book", xx(m.pb), ""], ["FCF yield", pc(m.fcfYield), `dividend yield ${pc(m.divYield)}`]];
         const w3 = (6.9 - 0.3) / 2, h3 = 1.5;
         T6.forEach(([l, v, n], i) => {

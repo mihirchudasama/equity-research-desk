@@ -403,7 +403,7 @@
         if (y > H - 60) y = newPage("Sensitivity and market");
         h3(`At ${rs(r.price)} a share`, M, y);
         const m = r.market;
-        y = tiles([["Market cap", `₹${nIN0.format(m.mcap)} cr`, ""], ["Price / earnings", xx(m.pe), `EPS ₹${vp.f.eps.toFixed(1)}`], ["EV / EBITDA", xx(m.evEbitdaPost), "Ind AS 116"],
+        y = tiles([["Market cap", `₹${nIN0.format(m.mcap)} cr`, ""], [`P/E, ${vp.f.year}`, xx(m.pe), `annual EPS ₹${vp.f.eps.toFixed(1)}`], ["EV / EBITDA", xx(m.evEbitdaPost), "Ind AS 116"],
           ["EV / cash EBITDA", xx(m.evEbitdaPre), "after lease payments"], ["FCF yield", pc(m.fcfYield), `dividend ${pc(m.divYield)}`]], y + 3, 19) + 5;
         y = para(isNum(r.impliedGrowth) ? `What the price implies: with every other base-case input unchanged, ${rs(r.price)} needs ${pc(r.impliedGrowth)} revenue growth a year for five years (base case: ${pc(vp.s.scen.base.g1)})` +
           `${isNum(r.impliedMargin) ? `, or a ${pc(r.impliedMargin)} cash EBITDA margin by year 5 (base case: ${pc(vp.s.scen.base.mT)})` : ""}.` : "The base case cannot reach the share price by changing growth alone.", M, y, CW, { size: 8.6, style: "bold" }) + 4;
