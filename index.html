@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Equity Research Desk</title>
+<meta name="claude:search" content="A browser tool that turns company annual report PDFs into an equity research pack. Drop in reports and it finds the financial statements, links every figure to its page, checks that the accounts tie out, scores earnings quality, runs a DCF valuation and exports Excel, PDF and PowerPoint. Bold black, white and red design with large numbers, charts and a drag-and-drop upload screen; also known as a financial statement analyser or research report generator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f1f1f1);--mute:light-dark(#6a6a6a,#9a9a9a);--line:light-dark(#e6e6e6,#2a2a2a);--soft:light-dark(#f5f5f3,#171717);--card:light-dark(#fff,#141414);--red:light-dark(#e4002b,#ff3b55);--s1:light-dark(#e4002b,#ff3b55);--s2:light-dark(#2563eb,#5b8cff);--s3:light-dark(#00a383,#14b08a);--ok:light-dark(#0b7a50,#3ccf91);--warn:light-dark(#8a5d00,#e3b341);--bad:light-dark(#b42318,#ff7a7a);--hl:light-dark(rgba(228,0,43,.16),rgba(255,59,85,.28));--night:light-dark(#111,#151515)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,"Helvetica Neue",Arial,sans-serif;overflow-x:clip;font-variant-numeric:tabular-nums}
+h1,h2,h3,.display{font-family:Archivo,"Helvetica Neue",Arial,sans-serif;font-stretch:112%;font-weight:800;line-height:1.05;margin:0}
+.scroll{overflow-x:auto}html{scroll-padding-top:80px}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+.muted{color:var(--mute)}.small{font-size:14px}
+svg.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line)}
+.top .wrap{display:flex;align-items:center;gap:18px;min-height:64px}
+.brand{display:flex;align-items:center;gap:10px;font-stretch:125%;font-weight:900;font-size:18px;text-decoration:none;color:var(--ink);white-space:nowrap}
+.brand .mk{width:30px;height:30px;border-radius:8px;background:var(--red);display:grid;place-items:center;color:#fff}
+.brand .mk svg{width:18px;height:18px}
+nav.tabs{display:flex;gap:4px;overflow-x:auto;flex:0 1 auto;scrollbar-width:none}
+nav.tabs[hidden]{display:none}
+nav.tabs a{flex:none;display:flex;align-items:center;gap:7px;padding:0 12px;min-height:40px;border-radius:999px;color:var(--mute);text-decoration:none;font-weight:700;font-size:15px}
+nav.tabs a svg{width:17px;height:17px}
+nav.tabs a:hover{color:var(--ink);background:var(--soft)}
+nav.tabs a[aria-current=page]{color:var(--bg);background:var(--ink)}
+.spacer{flex:1}
+.cl{display:flex;align-items:center;gap:8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:999px;border:1.5px solid var(--ink);background:transparent;font-weight:700;cursor:pointer;text-decoration:none;color:var(--ink);white-space:nowrap}
+.btn:hover{background:var(--soft)}
+.btn.primary{background:var(--red);border-color:var(--red);color:#fff}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.ghost{border-color:transparent}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.btn[hidden]{display:none}
+@media(max-width:1400px){.top.app .brand .bt{display:none}}
+@media(max-width:720px){.top .wrap{flex-wrap:wrap;gap:8px;padding-top:8px;padding-bottom:8px}nav.tabs{order:3;flex-basis:100%}.top.app .brand .bt{display:none}}
+</style>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#" id="home"><span class="mk"><svg class="i" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span><span class="bt">Equity Research Desk</span></a>
+    <nav class="tabs" id="tabs" aria-label="Views" hidden></nav>
+    <span class="spacer"></span>
+    <button class="btn" type="button" id="newBtn" hidden>New analysis</button>
+    <span class="cl"><claude-share></claude-share><claude-comment></claude-comment><claude-people></claude-people></span>
+  </div>
+</header>
+
+<style>
+.hero{background:var(--night);color:#f4f4f4;min-height:calc(100vh - 65px);display:flex;align-items:center;--ink:#f4f4f4;--bg:#111;--mute:#a8a8a8;--soft:#222;--line:#333}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:48px;align-items:center;padding-top:48px;padding-bottom:56px;width:100%}
+.hero h1{font-size:clamp(40px,6vw,52px);color:#fff}
+.hero .lede{font-size:19px;color:#cfcfcf;max-width:34ch;margin:18px 0 30px}
+.feats{display:flex;flex-wrap:wrap;gap:10px}
+.feat{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:999px;background:#1f1f1f;font-weight:600;font-size:15px}
+.feat svg{color:var(--red)}
+.drop{background:#fff;color:#111;border-radius:24px;padding:28px;display:grid;justify-items:center;text-align:center;gap:14px;position:relative;outline:3px dashed transparent;outline-offset:-14px;transition:transform .2s,outline-color .2s}
+.drop.over{outline-color:var(--red);transform:scale(1.015)}
+.drop .art{width:100%;max-width:360px;height:auto}
+.drop h2{font-size:28px;color:#111}
+.drop p{margin:0;color:#666}
+.drop .btn{border-color:#111;color:#111}
+.drop .btn.primary{color:#fff;border-color:#e4002b;background:#e4002b}
+.drop .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.lock{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:#666}
+.lock svg{width:16px;height:16px}
+.hero[hidden],.busy[hidden],#app[hidden]{display:none}
+@media(max-width:900px){.hero{min-height:0}.hero .wrap{grid-template-columns:1fr;gap:28px;padding-top:32px}}
+</style>
+<section class="hero" id="landing" aria-label="Start">
+  <div class="wrap">
+    <div>
+      <h1>Annual reports in.<br>Research pack out.</h1>
+      <p class="lede">Drop PDFs. Get sourced financials, checks and a valuation, ready to share.</p>
+      <div class="feats">
+        <span class="feat"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M9 14l2 2 4-4"/></svg>Every figure sourced</span>
+        <span class="feat"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Accounts checked</span>
+        <span class="feat"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>Excel · PDF · PPT</span>
+      </div>
+    </div>
+    <form class="drop" id="drop">
+      <svg class="art" viewBox="0 0 360 170" aria-hidden="true">
+        <g fill="#fff" stroke="#111" stroke-width="2.5">
+          <rect x="22" y="38" width="82" height="108" rx="8" transform="rotate(-8 63 92)"/>
+          <rect x="44" y="30" width="82" height="108" rx="8" transform="rotate(-2 85 84)"/>
+          <rect x="66" y="24" width="82" height="108" rx="8"/>
+        </g>
+        <g stroke="#111" stroke-width="3" stroke-linecap="round"><path d="M80 48h48M80 62h54M80 76h40M80 90h50M80 104h30"/></g>
+        <rect x="66" y="24" width="30" height="16" rx="4" fill="#e4002b"/><text x="81" y="36" text-anchor="middle" font-size="10" font-weight="800" fill="#fff" font-family="Archivo,Arial">PDF</text>
+        <path d="M168 84h36" stroke="#e4002b" stroke-width="4" stroke-linecap="round"/><path d="M196 72l14 12-14 12" fill="none" stroke="#e4002b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        <g><rect x="226" y="24" width="116" height="116" rx="14" fill="#111"/>
+          <rect x="244" y="96" width="14" height="26" rx="3" fill="#fff"/><rect x="264" y="80" width="14" height="42" rx="3" fill="#fff"/><rect x="284" y="66" width="14" height="56" rx="3" fill="#fff"/><rect x="304" y="48" width="14" height="74" rx="3" fill="#e4002b"/>
+          <circle cx="330" cy="34" r="16" fill="#e4002b" stroke="#fff" stroke-width="3"/><path d="M323 34l5 5 9-9" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g>
+      </svg>
+      <h2>Drop annual reports</h2>
+      <p>PDF · one or several years</p>
+      <input type="file" id="files" accept="application/pdf,.pdf" multiple hidden>
+      <div class="row"><button class="btn primary" type="button" id="pick">Choose files</button><button class="btn" type="button" id="sample">Try a sample</button></div>
+      <span class="lock"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Files never leave your device</span>
+      <button class="btn ghost" type="button" id="backBtn" hidden>Back to analysis</button>
+    </form>
+  </div>
+</section>
+
+<style>
+.busy{background:var(--night);color:#f4f4f4;min-height:calc(100vh - 65px);display:flex;align-items:center}
+.busy .wrap{width:100%;display:grid;gap:18px;padding-top:40px;padding-bottom:40px}
+.pct{font-stretch:112%;font-weight:800;font-size:clamp(84px,14vw,160px);line-height:.9;color:#fff}
+.bar{height:12px;background:#2a2a2a;border-radius:6px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:#e4002b;border-radius:6px;transition:width .25s}
+.stat{font-size:18px;color:#cfcfcf}
+.chips{display:flex;flex-wrap:wrap;gap:8px;min-height:40px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:#222;font-size:14px;font-weight:600;animation:pop .25s ease-out}
+.chip svg{width:15px;height:15px;color:#3ccf91}
+@keyframes pop{from{transform:scale(.8);opacity:0}to{transform:none;opacity:1}}
+.busy .btn{border-color:#f4f4f4;color:#f4f4f4;justify-self:start}
+</style>
+<section class="busy" id="busy" aria-live="polite" hidden>
+  <div class="wrap">
+    <div class="stat" id="busyTitle">Reading reports</div>
+    <div class="pct" id="pct">0%</div>
+    <div class="bar"><i id="barFill"></i></div>
+    <div class="stat" id="progText">Starting…</div>
+    <div class="chips" id="found"></div>
+    <button class="btn" type="button" id="cancel">Cancel</button>
+  </div>
+</section>
+
+<style>
+#app{padding:26px 0 80px}
+.co{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:flex-end;justify-content:space-between;margin-bottom:22px}
+.co h1{font-size:clamp(34px,5vw,52px);outline:none;border-radius:6px}
+.co h1:focus{box-shadow:0 0 0 3px var(--hl)}
+.co .find{font-size:18px;margin:8px 0 0;color:var(--mute);max-width:60ch}
+.co .find[hidden]{display:none}
+.meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.tag{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;padding:4px 10px;border-radius:999px;background:var(--soft);color:var(--mute)}
+.tag.red{background:var(--hl);color:var(--red)}
+.seg{display:inline-flex;background:var(--soft);border-radius:999px;padding:4px;gap:2px}
+.seg button{border:0;background:transparent;padding:0 14px;min-height:36px;border-radius:999px;font-weight:700;cursor:pointer;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.view{display:none}.view.on{display:block;animation:fade .25s ease-out}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px}
+.h2row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:34px 0 14px}
+.h2row h2{font-size:28px}
+</style>
+<main id="app" hidden>
+<div class="wrap">
+  <div class="co">
+    <div>
+      <h1 id="coName" contenteditable="true" spellcheck="false" title="Click to rename"></h1>
+      <p class="find" id="finding"></p>
+      <div class="meta" id="meta"></div>
+    </div>
+    <div class="seg" id="basisSeg" role="group" aria-label="Reporting basis"></div>
+  </div>
+
+<style>
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.kpi{position:relative;overflow:hidden}
+.kpi .l{font-weight:700;color:var(--mute);font-size:14px}
+.kpi .v{font-stretch:112%;font-weight:800;font-size:clamp(30px,3.4vw,42px);line-height:1.1;margin:6px 0 8px}
+.kpi:first-child{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.kpi:first-child .l{color:color-mix(in srgb,var(--bg) 70%,transparent)}
+.delta{display:inline-flex;align-items:center;gap:4px;font-weight:700;font-size:13px;padding:3px 9px;border-radius:999px}
+.delta svg{width:14px;height:14px;stroke-width:2.5}
+.delta.good{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
+.delta.bad{background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}
+.delta.flat{background:var(--soft);color:var(--mute)}
+.kpi:first-child .delta.good{background:#3ccf91;color:#0b2a1d}
+.spark{position:absolute;right:16px;bottom:16px;width:96px;height:36px;overflow:visible}
+.grid2{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px;margin-top:14px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:14px}
+.chart{position:relative}
+.chart h3{font-size:17px;font-stretch:100%;font-weight:800;margin-bottom:4px}
+.chart svg{display:block;width:100%;overflow:visible}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mute);margin:2px 0 8px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:7px 10px;border-radius:8px;white-space:nowrap;z-index:5;display:none;line-height:1.45}
+.ins{display:grid;gap:10px;align-content:start}
+.ins .it{background:var(--soft);border-radius:16px;padding:14px 16px}
+.ins b{display:block;font-stretch:112%;font-weight:800;font-size:28px;line-height:1.1}
+.ins span{color:var(--mute);font-size:14px;font-weight:600}
+.trust{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.trust a{display:inline-flex;align-items:center;gap:7px;text-decoration:none;color:var(--ink);background:var(--soft);padding:8px 14px;border-radius:999px;font-weight:700;font-size:14px}
+.trust a svg{width:16px;height:16px;color:var(--ok)}
+@media(max-width:960px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.grid2,.grid3{grid-template-columns:1fr}}
+</style>
+<section class="view" id="v-overview" aria-label="Overview">
+  <div class="kpis" id="kpis"></div>
+  <div class="grid2">
+    <div class="card chart" id="chMain"></div>
+    <div class="ins" id="insights"></div>
+  </div>
+  <div class="grid3">
+    <div class="card chart" id="chMargins"></div>
+    <div class="card chart" id="chReturns"></div>
+    <div class="card chart" id="chCash"></div>
+  </div>
+  <div class="trust" id="trust"></div>
+</section>
+
+<style>
+.tbl{width:100%;border-collapse:collapse;font-size:15px}
+.tbl th,.tbl td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.tbl th:first-child,.tbl td:first-child{text-align:left;white-space:normal;min-width:200px;position:sticky;left:0;background:var(--card)}
+.tbl thead th{font-weight:800;color:var(--mute);font-size:13px;border-bottom:2px solid var(--ink)}
+.tbl tr.sec td{font-weight:800;font-stretch:112%;padding-top:20px;font-size:17px;border-bottom:2px solid var(--ink)}
+.tbl tr.der td{color:var(--mute)}
+.tbl tbody tr:hover td{background:var(--soft)}
+.cell{background:none;border:0;padding:3px 6px;margin:-3px -6px;border-radius:6px;cursor:pointer;font-variant-numeric:tabular-nums}
+.cell:hover{background:var(--hl);color:var(--red)}
+.cell.restated{box-shadow:inset 0 -2px 0 var(--warn)}
+</style>
+<section class="view" id="v-statements" aria-label="Statements">
+  <div class="h2row"><h2>Statements</h2><span class="tag red"><svg class="i" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>Tap a number to see its page</span></div>
+  <div class="card scroll" style="padding:6px 10px"><table class="tbl" id="stTable"></table></div>
+</section>
+
+<style>
+.qtop{display:grid;grid-template-columns:auto minmax(0,1fr);gap:28px;align-items:center;margin-bottom:18px}
+.ring{width:150px;height:150px}
+.qcounts{display:flex;gap:10px;flex-wrap:wrap}
+.qcounts .tag{font-size:15px;padding:7px 14px}
+.qgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.q{display:grid;gap:4px;align-content:start;position:relative}
+.q .s{display:inline-flex;align-items:center;gap:6px;font-weight:800;font-size:13px}
+.q .s svg{width:18px;height:18px;stroke-width:2.6}
+.q.pass .s{color:var(--ok)}.q.watch .s{color:var(--warn)}.q.flag .s{color:var(--bad)}.q.na .s{color:var(--mute)}
+.q.flag{border-color:var(--bad)}
+.q h3{font-size:16px;font-stretch:100%;font-weight:700;padding-right:34px}
+.q .v{font-stretch:112%;font-weight:800;font-size:30px;line-height:1.1}
+.q .v.long{font-size:22px}
+.q .vs{font-weight:700;color:var(--mute);font-size:14px}
+.q details{margin-top:4px;font-size:14px;color:var(--mute)}
+.q summary{position:absolute;top:14px;right:14px;list-style:none;cursor:pointer;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--soft);color:var(--mute)}
+.q summary::-webkit-details-marker{display:none}
+.q summary svg{width:16px;height:16px}
+.q details[open] summary{background:var(--ink);color:var(--bg)}
+</style>
+<section class="view" id="v-quality" aria-label="Quality">
+  <div class="h2row"><h2>Quality check</h2></div>
+  <div class="qtop"><svg class="ring" id="ring" viewBox="0 0 120 120" role="img"></svg><div><div class="qcounts" id="qcounts"></div></div></div>
+  <div class="qgrid" id="qgrid"></div>
+</section>
+
+<style>
+.vhead{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:flex-end;justify-content:space-between}
+.vbig{font-stretch:112%;font-weight:800;font-size:clamp(56px,8vw,96px);line-height:.95}
+.vcmp{font-weight:700;margin-top:8px}
+.vgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:14px;margin-top:18px}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.fld{display:grid;gap:4px}
+.fld label{font-size:13px;font-weight:700;color:var(--mute)}
+.fld .in{display:flex;align-items:center;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);padding:0 10px}
+.fld .in:focus-within{border-color:var(--ink)}
+.fld input{border:0;outline:0;background:transparent;min-height:44px;width:100%;font-size:17px;font-weight:700;text-align:right}
+.fld .u{color:var(--mute);font-weight:700;margin-left:4px;white-space:nowrap}
+.kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
+.kv div{background:var(--soft);border-radius:14px;padding:12px 14px;font-size:14px;color:var(--mute);font-weight:600}
+.kv b{display:block;color:var(--ink);font-size:21px;font-stretch:112%;font-weight:800}
+.imp{background:var(--hl);border-radius:14px;padding:12px 16px;margin-top:14px;font-weight:600}
+.sens td,.sens th{text-align:right!important;position:static!important;min-width:0!important}
+.sens td.base{background:var(--ink)!important;color:var(--bg);font-weight:800}
+.err{color:var(--bad);font-weight:700}
+@media(max-width:960px){.vgrid{grid-template-columns:1fr}.kv{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<section class="view" id="v-valuation" aria-label="Valuation">
+  <div class="h2row"><h2>Valuation</h2><div class="seg" id="scenSeg" role="group" aria-label="Scenario"></div></div>
+  <div id="valTop"></div>
+  <div class="vgrid">
+    <div class="card"><div class="fields" id="valForm"></div><div style="margin-top:12px"><button class="btn" type="button" id="valReset">Reset</button></div></div>
+    <div class="card"><div class="chart" id="chFcf"></div><div class="scroll" style="margin-top:14px"><table class="tbl sens" id="sens"></table></div></div>
+  </div>
+  <p class="muted small">Illustrative DCF on your assumptions. Not a recommendation.</p>
+</section>
+
+<style>
+.dsum{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.dsum .tag{font-size:15px;padding:7px 14px}
+.items{display:grid;gap:10px}
+.it2{border:1px solid var(--line);border-radius:16px;background:var(--card)}
+.it2 summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:14px 16px;min-height:56px}
+.it2 summary::-webkit-details-marker{display:none}
+.it2 .ic{width:30px;height:30px;border-radius:50%;display:grid;place-items:center}
+.it2 .ic svg{width:17px;height:17px;stroke-width:2.6}
+.it2 .ic.auto{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
+.it2 .ic.pend{background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}
+.it2 .ic.man{background:color-mix(in srgb,var(--s2) 15%,transparent);color:var(--s2)}
+.it2 .nm{font-weight:700}
+.it2 .dc{font-weight:800;background:var(--soft);border-radius:999px;padding:4px 12px;font-size:14px}
+.it2 .chev{width:18px;height:18px;color:var(--mute);transition:transform .2s}
+.it2[open] .chev{transform:rotate(180deg)}
+.it2 .body{padding:0 16px 16px 58px;display:grid;gap:10px;font-size:14px;color:var(--mute)}
+.over{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.over select{min-height:40px;border:1.5px solid var(--line);border-radius:999px;padding:0 12px;background:var(--bg)}
+.over .btn{min-height:40px;padding:0 14px}
+.rules{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-top:14px}
+.rbox{display:grid;gap:8px;align-content:start}
+.rbox h3{font-size:15px;font-stretch:100%;font-weight:800}
+.rbox .f{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:8px;align-items:center;font-size:14px}
+.rbox input,.rbox select{min-height:38px;border:1.5px solid var(--line);border-radius:10px;padding:0 8px;background:var(--bg);text-align:right;width:100%}
+.more{margin-top:26px}
+.more > summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:8px;font-weight:800;font-size:18px;min-height:44px}
+.more > summary::-webkit-details-marker{display:none}
+textarea{width:100%;min-height:140px;border:1.5px solid var(--line);border-radius:12px;padding:10px;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;background:var(--bg)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+</style>
+<section class="view" id="v-decisions" aria-label="Decisions">
+  <div class="h2row"><h2>Decisions</h2></div>
+  <div class="dsum" id="dsum"></div>
+  <div class="items" id="items"></div>
+  <details class="more" id="rulesPanel">
+    <summary><svg class="i" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>Edit the rules</summary>
+    <div class="row" style="margin-top:10px"><button class="btn primary" type="button" id="rulesApply">Apply</button><button class="btn" type="button" id="rulesReset">Reset</button><span class="small muted" id="rulesNote"></span></div>
+    <div class="rules" id="rules"></div>
+    <details style="margin-top:14px"><summary style="cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center">Rules as JSON</summary>
+      <textarea id="rulesJson" spellcheck="false" aria-label="Rules as JSON"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn" type="button" id="rulesCopy">Copy</button><button class="btn" type="button" id="rulesLoad">Load pasted rules</button><span id="rulesMsg" class="small muted"></span></div>
+    </details>
+  </details>
+</section>
+
+<style>
+.xgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.x{display:grid;gap:12px;justify-items:start;text-align:left}
+.x .fi{width:64px;height:76px}
+.x h3{font-size:22px}
+.x p{margin:0;color:var(--mute)}
+.gate{margin-bottom:16px}
+.msg{min-height:24px;margin-top:14px;font-weight:600}
+@media(max-width:900px){.xgrid{grid-template-columns:1fr}}
+</style>
+<section class="view" id="v-export" aria-label="Download">
+  <div class="h2row"><h2>Download</h2><button class="btn primary" type="button" data-x="zip"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>All three</button></div>
+  <div class="gate" id="gate"></div>
+  <div class="xgrid" id="xgrid"></div>
+  <p class="msg" id="xmsg" aria-live="polite"></p>
+</section>
+
+</div>
+</main>
+
+<style>
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);background:var(--bg);z-index:40;display:flex;flex-direction:column;box-shadow:-24px 0 60px rgba(0,0,0,.22);animation:slide .22s ease-out}
+@keyframes slide{from{transform:translateX(40px);opacity:0}to{transform:none;opacity:1}}
+.drawer[hidden]{display:none}
+.drawer header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:18px 20px 12px;border-bottom:1px solid var(--line)}
+.drawer h2{font-size:24px}
+.drawer .body{overflow:auto;padding:16px 20px 30px;display:grid;gap:14px}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.facts div{background:var(--soft);border-radius:12px;padding:10px 12px;font-size:13px;color:var(--mute);font-weight:600}
+.facts b{display:block;color:var(--ink);font-size:17px}
+.excerpt{background:var(--soft);border-radius:10px;padding:10px 12px;font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.page{position:relative;border:1px solid var(--line);border-radius:12px;overflow:auto;max-height:62vh;background:#fff}
+.page canvas{display:block}
+.pin{position:relative}
+.page .mark{position:absolute;background:var(--hl);border:2px solid var(--red);border-radius:3px;pointer-events:none}
+.x-close{border:0;background:var(--soft);border-radius:50%;width:44px;height:44px;cursor:pointer;display:grid;place-items:center}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:999px;z-index:50;max-width:min(560px,92vw);font-size:15px;font-weight:600;display:none}
+</style>
+<aside class="drawer" id="drawer" hidden aria-label="Figure source">
+  <header><div><div class="muted small" id="dwKicker"></div><h2 id="dwTitle"></h2></div><button class="x-close" type="button" id="dwClose" aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="body" id="dwBody"></div>
+</aside>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="rules.js"></script>
+<script src="engine.js"></script>
+<script src="exports.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
